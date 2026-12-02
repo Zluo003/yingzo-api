@@ -257,6 +257,7 @@ export default {
         providerHint: 'Select the upstream platform used by this video account. Admin-visible only.',
         providers: {
           vidu: 'Vidu',
+          secureskill: 'secure-skill',
           aigod: 'aigod',
           newtoken: 'newtoken',
           newtoken_official: 'NewToken Official Protocol',
@@ -272,6 +273,7 @@ export default {
         newtokenAdapter: 'Routes the upstream model by resolution: 2.0 / 1080p, 2.0 Fast, 2.5',
         mikuapiAdapter: 'Routes by the resolution field: Seedance 2.0 (incl. 4K) / 2.0 Fast (480p/720p, 5s or 10s only) / 2.5 (no 4K), plus grok-imagine-video-1.5 and Kling kling-v3-omni / kling-v4 (720p/1080p, 3–30s; Kling uses /v1/videos and returns direct CDN links)',
         jingyuAdapter: 'Jingyu /v1/video/generations: 2.0 (incl. 4K) / 2.5 (480p/720p)',
+        secureskillAdapter: 'secure-skill /v1/videos async API: magi-2 (map to upstream magi-2-times through model_mapping); 1080p only, 5–30s, ratios 16:9/9:16/4:3/3:4/1:1/21:9; text, first frame or first/last frame, and up to 10 image, 5 video and 5 audio references; frames cannot be combined with references.',
         viduAdapter: 'Vidu Q4 Preview: image-to-video / reference-to-video, 3–16s, 540p/720p/1080p/2K/4K; up to 15 reference images and 3 audio clips.',
         apimartAdapter: 'MiniMax H3 / H3 Max; /v1/tasks; H3: 768p/2K, 4–15s; H3 Max: 480p/768p/1080p, 5–15s',
         xingguangAdapter: 'xingapi.top /v1/videos async API: text-to-video and reference-to-video requests (subject to upstream model support); Seedance 2.0 upstream model seedance2.0-933 (switch to seedance2.0-933-2 via model_mapping), 2.5 upstream model seedance2.5; 480p/720p; forwards 16:9/9:16/21:9/1:1/4:3/3:4 ratios; results fetched from the authenticated /content endpoint. Reference videos are not hard-coded: keep max reference videos at 0 while the upstream has them disabled, raise it once supported',

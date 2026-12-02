@@ -25,6 +25,8 @@ const (
 	VideoModelKlingV3Omni        = "kling-v3-omni"
 	VideoModelKlingV4            = "kling-v4"
 	VideoModelViduQ4Preview      = "vidu-q4-preview"
+	// magi-2 经 secure-skill 渠道提供；上游 magi-2-times 由账号 model_mapping 选择。
+	VideoModelMagi2 = "magi-2"
 
 	VideoResolution480P  = "480p"
 	VideoResolution540P  = "540p"
@@ -82,6 +84,7 @@ var (
 	videoGrokAspectRatios     = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"}
 	videoKlingV3AspectRatios  = []string{"16:9", "9:16", "1:1"}
 	videoKlingV4AspectRatios  = []string{"16:9", "9:16", "1:1", "21:9"}
+	videoMagi2AspectRatios    = []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}
 )
 
 // videoModelSpecs is the single source of truth for per-model video limits.
@@ -89,6 +92,15 @@ var (
 // the catalog comes from each account's model_mapping; those fall back to
 // videoDefaultModelSpec.
 var videoModelSpecs = map[string]videoModelSpec{
+	// magi-2（secure-skill）：上游只接受 1080p、5–30 秒与六种画幅，三者都必须显式
+	// 传入。参考图 ≤10、视频 ≤5、音频 ≤5（合计 20）。文档未给参考视频时长上限，
+	// 沿用同规格 Seedance 2.5 Flash 的单段与合计 30 秒。
+	VideoModelMagi2: {
+		Resolutions: []string{VideoResolution1080P}, AspectRatios: videoMagi2AspectRatios, DefaultResolution: VideoResolution1080P,
+		MinSeconds: 5, MaxSeconds: 30,
+		MaxRefImages: 10, MaxRefVideos: 5, MaxRefAudios: 5, MaxRefTotal: 20,
+		MaxRefVideoSeconds: 30, MaxRefVideoTotalSeconds: 30, AudioNeedsVisual: true,
+	},
 	VideoModelViduQ4Preview: {
 		Resolutions:       []string{VideoResolution540P, VideoResolution720P, VideoResolution1080P, VideoResolution2K, VideoResolution4K},
 		AspectRatios:      videoViduAspectRatios,
@@ -260,6 +272,7 @@ func SupportedVideoModels() []string {
 		VideoModelMinimaxH3,
 		VideoModelMinimaxH3Max,
 		VideoModelViduQ4Preview,
+		VideoModelMagi2,
 	}
 }
 

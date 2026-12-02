@@ -48,6 +48,8 @@ func videoProviderAdapterForAccount(account *Account) videoProviderAdapter {
 	switch videoAccountProvider(account) {
 	case videoProviderVidu:
 		return viduVideoProviderAdapter{}
+	case videoProviderSecureSkill:
+		return secureSkillVideoProviderAdapter{}
 	case videoProviderVipprompt:
 		return vippromptVideoProviderAdapter{}
 	case videoProviderApimart:
@@ -71,6 +73,8 @@ func videoProviderAdapterByName(provider string) videoProviderAdapter {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case videoProviderVidu:
 		return viduVideoProviderAdapter{}
+	case videoProviderSecureSkill:
+		return secureSkillVideoProviderAdapter{}
 	case videoProviderVipprompt:
 		return vippromptVideoProviderAdapter{}
 	case videoProviderApimart:

@@ -21,7 +21,8 @@ export const VIDEO_MODEL_REFERENCE_LIMITS: Record<string, readonly [number, numb
   'minimax-h3-max': [9, 3, 3],
   'kling-v3-omni': [7, 0, 0],
   'kling-v4': [10, 5, 3],
-  'vidu-q4-preview': [15, 0, 3]
+  'vidu-q4-preview': [15, 0, 3],
+  'magi-2': [10, 5, 5]
 }
 
 export function defaultVideoModelCapabilities(model: string): VideoModelCapabilities {

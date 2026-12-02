@@ -1582,6 +1582,11 @@ func normalizeVideoCreateRequestWithDynamicModel(req *VideoCreateRequest, dynami
 			return nil, err
 		}
 	}
+	if model == VideoModelMagi2 {
+		if err := validateMagi2VideoContent(prompt, stats); err != nil {
+			return nil, err
+		}
+	}
 	referenceSeconds, err := referenceVideoSeconds(model, content)
 	if err != nil {
 		return nil, err
@@ -1602,6 +1607,11 @@ func normalizeVideoCreateRequestWithDynamicModel(req *VideoCreateRequest, dynami
 	}
 	if ratio == "" {
 		ratio = "16:9"
+	}
+	if model == VideoModelMagi2 {
+		if err := validateMagi2VideoRatio(ratio); err != nil {
+			return nil, err
+		}
 	}
 	return &normalizedVideoRequest{
 		VideoChannelID:        req.VideoChannelID,
@@ -1983,7 +1993,7 @@ func isVideoAccountCompatibleForRequest(account *Account, normalized *normalized
 // unsupported request is routed to another upstream instead of failing there.
 func videoProviderNeedsRequestCompatibility(provider string) bool {
 	switch provider {
-	case videoProviderAigod, videoProviderNewtoken, videoProviderNewtokenOfficial, videoProviderMikuapi, videoProviderJingyu, videoProviderXingguang, videoProviderApimart, videoProviderVipprompt, videoProviderVidu:
+	case videoProviderAigod, videoProviderNewtoken, videoProviderNewtokenOfficial, videoProviderMikuapi, videoProviderJingyu, videoProviderXingguang, videoProviderApimart, videoProviderVipprompt, videoProviderVidu, videoProviderSecureSkill:
 		return true
 	default:
 		return false
@@ -2244,6 +2254,8 @@ func videoAccountProvider(account *Account) string {
 	switch provider {
 	case videoProviderVidu:
 		return videoProviderVidu
+	case videoProviderSecureSkill:
+		return videoProviderSecureSkill
 	case videoProviderVipprompt:
 		return videoProviderVipprompt
 	case videoProviderApimart:
@@ -2305,6 +2317,13 @@ func videoAccountDefaultDuration(account *Account, key string) time.Duration {
 		switch key {
 		case "poll_interval_ms":
 			return videoXingguangPollInterval
+		}
+	case videoProviderSecureSkill:
+		switch key {
+		case "poll_interval_ms":
+			return videoSecureSkillPollInterval
+		case "poll_timeout_ms":
+			return videoSecureSkillPollTimeout
 		}
 	case videoProviderNewtoken, videoProviderNewtokenOfficial:
 		switch key {

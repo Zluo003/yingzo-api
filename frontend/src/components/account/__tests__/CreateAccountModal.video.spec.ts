@@ -168,6 +168,26 @@ describe('CreateAccountModal video mode', () => {
     expect(payload.credentials.model_mapping).toEqual({ 'vidu-q4-preview': 'vidu-q4-preview' })
   })
 
+  it('selects secure-skill for magi-2 and saves its 1080p tier and 5-30 second range', async () => {
+    const wrapper = await mountVideoModal()
+    await wrapper.get('[data-testid="video-model-dropdown"]').trigger('click')
+    for (const model of ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.5', 'grok-imagine-video-1.5', 'kling-v3-omni', 'kling-v4', 'magi-2']) {
+      await wrapper.get(`[data-testid="video-model-${model}"]`).trigger('click')
+    }
+    await flushPromises()
+    const select = wrapper.get('[data-testid="video-provider-select"]')
+    expect(select.findAll('option').map(option => option.element.value)).toEqual(['secureskill'])
+    const payload = await submitVideoAccount(wrapper)
+    expect(payload.extra.video_provider).toBe('secureskill')
+    expect(payload.extra.base_url).toBe('https://token.secure-skill.com')
+    expect(payload.extra.api_path).toBe('/v1/videos')
+    expect(payload.extra.poll_interval_ms).toBe(10000)
+    expect(payload.extra.poll_timeout_ms).toBe(1800000)
+    expect(payload.extra.video_model_resolutions['magi-2']).toEqual(['1080p'])
+    expect(payload.extra.video_model_durations['magi-2']).toEqual(Array.from({ length: 26 }, (_, i) => i + 5))
+    expect(payload.credentials.model_mapping).toEqual({ 'magi-2': 'magi-2' })
+  })
+
   it('selects the official adapter for Mini and preserves account overrides', async () => {
     const wrapper = await mountVideoModal()
     await wrapper.get('[data-testid="video-model-dropdown"]').trigger('click')
