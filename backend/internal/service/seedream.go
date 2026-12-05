@@ -167,7 +167,7 @@ func ParseSeedreamRequest(body []byte) (*SeedreamRequest, error) {
 	}
 	if is55 && r.LayerDecomposition {
 		if gjson.GetBytes(body, "background").Exists() {
-			return nil, errors.New("Seedream 5.5 layer decomposition requires background to be omitted")
+			return nil, errors.New("seedream 5.5 layer decomposition requires background to be omitted")
 		}
 	} else {
 		if r.Background == "" {
@@ -176,7 +176,7 @@ func ParseSeedreamRequest(body []byte) (*SeedreamRequest, error) {
 				r.Background = "auto"
 			}
 		}
-		if r.Background != "opaque" && r.Background != "transparent" && !(is55 && r.Background == "auto") {
+		if r.Background != "opaque" && r.Background != "transparent" && (!is55 || r.Background != "auto") {
 			return nil, errors.New("unsupported Seedream background")
 		}
 		if r.Background == "transparent" {
