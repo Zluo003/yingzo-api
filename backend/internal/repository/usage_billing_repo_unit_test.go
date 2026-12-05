@@ -289,13 +289,13 @@ func TestApplyUsageBillingEffects_NonQuotaKeyGuardsUnallocatedPool(t *testing.T)
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	unallocatedDeductSQL := `(?s)UPDATE users u\s+SET balance = u\.balance - \$1,\s+updated_at = NOW\(\)\s+WHERE u\.id = \$2\s+AND u\.deleted_at IS NULL\s+AND u\.balance - COALESCE\(\(\s+SELECT SUM\(GREATEST\(0, k\.quota - k\.quota_used\)\)\s+FROM api_keys k`
+	unallocatedDeductSQL := `(?s)UPDATE users u\s+SET balance = u\.balance - \$1,\s+updated_at = NOW\(\)\s+WHERE u\.id = \$2\s+AND u\.deleted_at IS NULL\s+AND CASE\s+WHEN EXISTS \(\s+SELECT 1\s+FROM api_keys ek\s+WHERE ek\.id = \$3\s+AND ek\.user_id = u\.id\s+AND ek\.deleted_at IS NULL\s+AND \(ek\.quota_enabled = TRUE OR ek\.quota > 0\)\s+\) THEN u\.balance >= \$1\s+ELSE u\.balance - COALESCE\(\(\s+SELECT SUM\(GREATEST\(0, k\.quota - k\.quota_used\)\)\s+FROM api_keys k`
 
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	mock.ExpectQuery(unallocatedDeductSQL).
-		WithArgs(10.0, int64(42)).
+		WithArgs(10.0, int64(42), int64(7)).
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectQuery(userExistsForBillingSQL).
 		WithArgs(int64(42)).

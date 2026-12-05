@@ -96,6 +96,7 @@ func (r *durableMusicLedger) Accept(ctx context.Context, t *service.DurableMusic
 	}
 	hasQuota := quotaEnabled || quota > 0
 	cmd.APIKeyHasQuota = hasQuota
+	t.Quote.Charge.APIKeyHasQuota = hasQuota
 	if cmd.APIKeyRateLimitCost > 0 && !rateAllowed {
 		return nil, false, infraerrors.New(429, "music_rate_quota_exceeded", "API key rate quota is insufficient for music precharge")
 	}

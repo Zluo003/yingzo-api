@@ -192,7 +192,7 @@ func (r *usageBillingRepository) applyUsageBillingEffects(ctx context.Context, t
 			err        error
 		)
 		if !cmd.APIKeyHasQuota && cmd.APIKeyID > 0 {
-			newBalance, sufficient, err = deductUsageBillingUnallocatedBalance(ctx, tx, cmd.UserID, cmd.BalanceCost, cmd.RequiresSufficientBalance())
+			newBalance, sufficient, err = deductUsageBillingUnallocatedBalance(ctx, tx, cmd.UserID, cmd.APIKeyID, cmd.BalanceCost, cmd.RequiresSufficientBalance())
 		} else {
 			newBalance, sufficient, err = deductUsageBillingBalance(ctx, tx, cmd.UserID, cmd.BalanceCost, cmd.RequiresSufficientBalance())
 		}
@@ -468,7 +468,7 @@ func deductUsageBillingBalance(ctx context.Context, tx *sql.Tx, userID int64, am
 	return newBalance, false, nil
 }
 
-func deductUsageBillingUnallocatedBalance(ctx context.Context, tx *sql.Tx, userID int64, amount float64, requireSufficientBalance bool) (float64, bool, error) {
+func deductUsageBillingUnallocatedBalance(ctx context.Context, tx *sql.Tx, userID, apiKeyID int64, amount float64, requireSufficientBalance bool) (float64, bool, error) {
 	var newBalance float64
 	err := tx.QueryRowContext(ctx, `
 		UPDATE users u
@@ -476,15 +476,25 @@ func deductUsageBillingUnallocatedBalance(ctx context.Context, tx *sql.Tx, userI
 			updated_at = NOW()
 		WHERE u.id = $2
 			AND u.deleted_at IS NULL
-			AND u.balance - COALESCE((
-				SELECT SUM(GREATEST(0, k.quota - k.quota_used))
-				FROM api_keys k
-				WHERE k.user_id = u.id
-					AND k.deleted_at IS NULL
-					AND (k.quota_enabled = TRUE OR k.quota > 0)
-			), 0) >= $1
+			AND CASE
+				WHEN EXISTS (
+					SELECT 1
+					FROM api_keys ek
+					WHERE ek.id = $3
+						AND ek.user_id = u.id
+						AND ek.deleted_at IS NULL
+						AND (ek.quota_enabled = TRUE OR ek.quota > 0)
+				) THEN u.balance >= $1
+				ELSE u.balance - COALESCE((
+					SELECT SUM(GREATEST(0, k.quota - k.quota_used))
+					FROM api_keys k
+					WHERE k.user_id = u.id
+						AND k.deleted_at IS NULL
+						AND (k.quota_enabled = TRUE OR k.quota > 0)
+				), 0) >= $1
+			END
 		RETURNING u.balance
-	`, amount, userID).Scan(&newBalance)
+	`, amount, userID, apiKeyID).Scan(&newBalance)
 	if err == nil {
 		return newBalance, true, nil
 	}

@@ -95,6 +95,7 @@ func (r *durableImageLedger) Accept(ctx context.Context, t *service.DurableImage
 	}
 	hasQuota := quotaEnabled || quota > 0
 	cmd.APIKeyHasQuota = hasQuota
+	t.Quote.Charge.APIKeyHasQuota = hasQuota
 	if !rateAllowed {
 		return nil, false, errors.New("API key rate quota is insufficient for image precharge")
 	}
