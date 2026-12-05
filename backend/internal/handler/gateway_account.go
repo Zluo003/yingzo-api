@@ -70,7 +70,7 @@ func (h *GatewayHandler) AccountProfile(c *gin.Context) {
 		"balance":       effectiveBalance,
 		"remaining":     effectiveBalance,
 		"quota_enabled": quotaEnabled,
-		"unit":          "USD",
+		"unit":          "CNY",
 		// This is the user's shared inference allowance, not a per-model or
 		// per-key allowance. Non-positive values mean unlimited, as in the
 		// gateway's ConcurrencyService.

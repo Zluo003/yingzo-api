@@ -54,6 +54,7 @@ func TestAccountProfileReturnsCurrentUserConcurrency(t *testing.T) {
 		require.Equal(t, "yingzo.account", payload["object"])
 		require.Equal(t, float64(limit), payload["concurrency"])
 		require.Equal(t, float64(10), payload["remaining"])
+		require.Equal(t, "CNY", payload["unit"])
 	}
 }
 
@@ -95,6 +96,7 @@ func TestAccountProfile_QuotaKeyAndSharedPoolBalance(t *testing.T) {
 		require.Equal(t, float64(100), payload["balance"])
 		require.Equal(t, float64(100), payload["remaining"])
 		require.Equal(t, true, payload["quota_enabled"])
+		require.Equal(t, "CNY", payload["unit"])
 	})
 
 	t.Run("quota key with zero limit returns zero instead of shared pool", func(t *testing.T) {
@@ -117,6 +119,7 @@ func TestAccountProfile_QuotaKeyAndSharedPoolBalance(t *testing.T) {
 		require.Equal(t, float64(0), payload["balance"])
 		require.Equal(t, float64(0), payload["remaining"])
 		require.Equal(t, true, payload["quota_enabled"])
+		require.Equal(t, "CNY", payload["unit"])
 	})
 
 	t.Run("non-quota key returns unallocated shared balance pool", func(t *testing.T) {
@@ -139,5 +142,6 @@ func TestAccountProfile_QuotaKeyAndSharedPoolBalance(t *testing.T) {
 		require.Equal(t, float64(7500), payload["balance"])
 		require.Equal(t, float64(7500), payload["remaining"])
 		require.Equal(t, false, payload["quota_enabled"])
+		require.Equal(t, "CNY", payload["unit"])
 	})
 }
