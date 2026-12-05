@@ -70,6 +70,11 @@ func RegisterAdminRoutes(
 		// 优惠码管理
 		registerPromoCodeRoutes(admin, h)
 
+		// 模型促销折扣管理
+		if h.Admin != nil && h.Admin.ModelPromotion != nil {
+			registerModelPromotionRoutes(admin, h)
+		}
+
 		// 系统设置
 		registerSettingsRoutes(admin, h)
 
@@ -145,6 +150,20 @@ func registerFilmStyleTemplateRoutes(admin *gin.RouterGroup, h *handler.Handlers
 		styles.POST("", h.Agent.AdminCreateFilmStyleTemplate)
 		styles.PUT("/:id", h.Agent.AdminUpdateFilmStyleTemplate)
 		styles.DELETE("/:id", h.Agent.AdminDeleteFilmStyleTemplate)
+	}
+}
+
+func registerModelPromotionRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	promotions := admin.Group("/model-promotions")
+	{
+		promotions.GET("", h.Admin.ModelPromotion.List)
+		promotions.GET("/catalog", h.Admin.ModelPromotion.GetCatalog)
+		promotions.POST("/resolve-users", h.Admin.ModelPromotion.ResolveUsers)
+		promotions.GET("/:id", h.Admin.ModelPromotion.GetByID)
+		promotions.POST("", h.Admin.ModelPromotion.Create)
+		promotions.PUT("/:id", h.Admin.ModelPromotion.Update)
+		promotions.PATCH("/:id/enabled", h.Admin.ModelPromotion.SetEnabled)
+		promotions.DELETE("/:id", h.Admin.ModelPromotion.Delete)
 	}
 }
 

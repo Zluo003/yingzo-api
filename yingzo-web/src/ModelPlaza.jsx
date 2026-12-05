@@ -2,7 +2,7 @@ import { message, getIntlLocale, getLocale, t as tr } from "./i18n/index.js";
 import { Trans } from "react-i18next";
 import { useEffect, useState } from 'react';
 import { request } from './lib.js';
-import { modelPriceRange, modelPriceUnit, seedancePriceChannels } from './model-pricing.js';
+import { modelOriginalPriceRange, modelPriceRange, modelPriceUnit, seedancePriceChannels } from './model-pricing.js';
 import { musicPriceLabel } from './music-pricing.js';
 import './model-plaza.css';
 function getCategories() {
@@ -82,7 +82,8 @@ function PriceLine({
   unit,
   featured = false
 }) {
-  return <div className={`mp-price-line${featured ? ' is-featured' : ''}`}><dt>{label}</dt><dd>{modelPriceRange(prices, field)}{unit && <small className="mp-price-unit">/{modelPriceUnit(unit) || tr("计费单位待确认")}</small>}</dd></div>;
+  const originalRange = modelOriginalPriceRange(prices, field);
+  return <div className={`mp-price-line${featured ? ' is-featured' : ''}${originalRange ? ' is-discounted' : ''}`}><dt>{label}</dt><dd>{originalRange && <del className="mp-price-original" aria-label={tr("原价")}>{originalRange}</del>}<span className={originalRange ? 'mp-price-promo' : undefined}>{modelPriceRange(prices, field)}</span>{unit && <small className="mp-price-unit">/{modelPriceUnit(unit) || tr("计费单位待确认")}</small>}</dd></div>;
 }
 function SeedanceChannelPrices({
   prices
@@ -117,7 +118,7 @@ function ModelCard({
     upscale: tr("高清放大")
   } : {};
   return <article className="mp-card">
-    <div className="mp-card-top"><span>{model.model_code === 'suno-v6' ? 'Suno' : platforms[model.platform] || model.platform}</span><span className="mp-enabled"><Trans i18nKey="<0/>已启用" components={[<i />]} /></span></div>
+    <div className="mp-card-top"><span>{model.model_code === 'suno-v6' ? 'Suno' : platforms[model.platform] || model.platform}</span><div className="mp-card-badges">{model.promotion_applied && <span className="mp-promo-badge">{tr("限时特惠")}</span>}<span className="mp-enabled"><Trans i18nKey="<0/>已启用" components={[<i />]} /></span></div></div>
     <h2>{model.model_code}</h2>
     <div className="mp-price-caption"><span><Trans i18nKey="<0/>模型" components={[<>{category.name}</>]} /></span><span><Trans i18nKey="人民币 · <0/>" components={[<>{hasVideoChannels ? tr("按通道计价") : tokenPrices.length ? tr("每百万 tokens") : requestPrices.length ? tr("每次") : category.unit}</>]} /></span></div>
     {prices.length ? <>

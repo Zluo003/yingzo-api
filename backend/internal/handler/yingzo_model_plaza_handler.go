@@ -25,7 +25,7 @@ func (h *ModelPlazaHandler) GetYingzo(c *gin.Context) {
 		response.NotFound(c, "Yingzo Agent 分组暂不可用")
 		return
 	}
-	data, err := h.plazaService.ListYingzoModels(c.Request.Context(), h.agentCatalog, groupID)
+	data, err := h.plazaService.ListYingzoModelsForUser(c.Request.Context(), h.agentCatalog, groupID, subject.UserID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

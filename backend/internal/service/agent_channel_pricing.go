@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 )
 
 var (
@@ -223,6 +224,19 @@ func (r *ModelPricingResolver) ResolveAgentTextPricing(
 	account *Account,
 	models ...string,
 ) (*AgentTextPricing, error) {
+	return r.ResolveAgentTextPricingForUser(ctx, agentGroupID, 0, time.Time{}, account, models...)
+}
+
+// ResolveAgentTextPricingForUser resolves the billing basis for an Agent text request
+// with userID's active promotional discount ratio applied to RateMultiplier at at.
+func (r *ModelPricingResolver) ResolveAgentTextPricingForUser(
+	ctx context.Context,
+	agentGroupID int64,
+	userID int64,
+	at time.Time,
+	account *Account,
+	models ...string,
+) (*AgentTextPricing, error) {
 	if r == nil || account == nil || agentGroupID <= 0 {
 		return nil, ErrAgentChannelPricingUnavailable
 	}
@@ -231,7 +245,7 @@ func (r *ModelPricingResolver) ResolveAgentTextPricing(
 	}
 	var lastUnavailable error
 	for _, candidate := range agentPricingModelCandidates(account, models...) {
-		rate, modelCode, rateErr := r.agentModelCatalog.ResolveTextModelRate(ctx, agentGroupID, account.Platform, candidate)
+		rate, modelCode, rateErr := r.agentModelCatalog.ResolveTextModelRateForUser(ctx, agentGroupID, userID, at, account.Platform, candidate)
 		if rateErr != nil {
 			lastUnavailable = rateErr
 			continue

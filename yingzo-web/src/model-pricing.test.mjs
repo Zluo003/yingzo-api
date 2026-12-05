@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { modelPriceRange, modelPriceUnit, seedancePriceChannels } from './model-pricing.js'
+import { modelOriginalPriceRange, modelPriceRange, modelPriceUnit, seedancePriceChannels } from './model-pricing.js'
 
 test('final prices display in RMB, retaining free and small prices', () => {
   assert.equal(modelPriceRange([{ input: 0 }], 'input'), '¥0.00')
@@ -43,4 +43,20 @@ test('legacy default prices retain explicit billing units without inventing chan
   assert.equal(channel.name, '默认通道')
   assert.deepEqual(channel.prices, prices)
   assert.equal(modelPriceRange(channel.prices.slice(1), 'unit_price'), '—')
+})
+
+test('modelOriginalPriceRange returns formatted strikethrough range only when discounted below original', () => {
+  assert.equal(modelOriginalPriceRange([{ unit_price: 0.5 }], 'unit_price'), '')
+  assert.equal(modelOriginalPriceRange([{ unit_price: 0.5, original_unit_price: 0.5 }], 'unit_price'), '')
+  assert.equal(modelOriginalPriceRange([{ unit_price: 0.4, original_unit_price: 0.5 }], 'unit_price'), '¥0.50')
+  assert.equal(
+    modelOriginalPriceRange(
+      [
+        { input_price: 4, original_input_price: 5 },
+        { input_price: 8, original_input_price: 10 },
+      ],
+      'input_price',
+    ),
+    '¥5.00 – ¥10.00',
+  )
 })

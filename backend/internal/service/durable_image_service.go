@@ -96,7 +96,7 @@ func (s *DurableImageService) quote(ctx context.Context, key *APIKey, sub *UserS
 	}
 	var reserved *CostBreakdown
 	if key.Group.IsAgent() {
-		price, _, err := s.resolver.ResolveAgentMediaUnitPrice(ctx, key.Group.ID, platform, AgentMediaTypeImage, q.Size, model)
+		price, _, err := s.resolver.ResolveAgentMediaUnitPriceForUser(ctx, key.Group.ID, key.UserID, q.PricingAt, platform, AgentMediaTypeImage, q.Size, model)
 		if err != nil {
 			return q, err
 		}

@@ -39,6 +39,7 @@ import auditAPI from './audit'
 import pluginsAPI from './plugins'
 import desktopUpdatesAPI from './desktopUpdates'
 import ipBansAPI from './ipBans'
+import modelPromotionsAPI from './modelPromotions'
 
 /**
  * Unified admin API object for convenient access
@@ -79,7 +80,8 @@ export const adminAPI = {
   audit: auditAPI,
   plugins: pluginsAPI,
   desktopUpdates: desktopUpdatesAPI,
-  ipBans: ipBansAPI
+  ipBans: ipBansAPI,
+  modelPromotions: modelPromotionsAPI
 }
 
 export {
@@ -118,6 +120,7 @@ export {
   auditAPI,
   pluginsAPI,
   desktopUpdatesAPI,
+  modelPromotionsAPI,
   ipBansAPI
 }
 

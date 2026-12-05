@@ -7,6 +7,7 @@ export default {
     modelPlaza: 'Model Plaza',
     apiDocs: 'API Docs',
     yingzoAgent: 'Yingzo Agent',
+    modelPromotions: 'Promotional Discounts',
   },
   apiDocs: {
     title: 'API Docs',

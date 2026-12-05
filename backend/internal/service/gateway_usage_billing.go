@@ -834,7 +834,11 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		}
 		multiplier = execution.Quote.Multiplier
 	} else if agentGroup {
-		agentCost, agentMultiplier, agentErr := s.calculateAgentRecordUsageCost(ctx, result, apiKey.Group, account,
+		agentUserID := apiKey.UserID
+		if agentUserID == 0 && user != nil {
+			agentUserID = user.ID
+		}
+		agentCost, agentMultiplier, agentErr := s.calculateAgentRecordUsageCostForUser(ctx, result, apiKey.Group, agentUserID, account,
 			usageBillingModelCandidates(billingModel, result.UpstreamModel, result.Model, requestedModel), pricingAt)
 		if agentErr != nil {
 			logger.LegacyPrintf("service.gateway", "[Billing] Agent pricing failed: group_id=%d model=%s request_id=%s err=%v",
@@ -1010,12 +1014,24 @@ func (s *GatewayService) calculateAgentRecordUsageCost(
 	billingModels []string,
 	pricingAt time.Time,
 ) (*CostBreakdown, float64, error) {
+	return s.calculateAgentRecordUsageCostForUser(ctx, result, group, 0, account, billingModels, pricingAt)
+}
+
+func (s *GatewayService) calculateAgentRecordUsageCostForUser(
+	ctx context.Context,
+	result *ForwardResult,
+	group *Group,
+	userID int64,
+	account *Account,
+	billingModels []string,
+	pricingAt time.Time,
+) (*CostBreakdown, float64, error) {
 	if group == nil || s.resolver == nil {
 		return nil, 0, ErrAgentChannelPricingUnavailable
 	}
 	if result.ImageCount > 0 {
-		unitPrice, _, err := s.resolver.ResolveAgentMediaUnitPrice(
-			ctx, group.ID, agentPricingAccountPlatform(group, account), AgentMediaTypeImage, result.ImageSize, billingModels...,
+		unitPrice, _, err := s.resolver.ResolveAgentMediaUnitPriceForUser(
+			ctx, group.ID, userID, pricingAt, agentPricingAccountPlatform(group, account), AgentMediaTypeImage, result.ImageSize, billingModels...,
 		)
 		if err != nil {
 			return nil, 0, err
@@ -1023,7 +1039,7 @@ func (s *GatewayService) calculateAgentRecordUsageCost(
 		cost, err := s.billingService.CalculateConfiguredAgentImageCost(unitPrice, result.ImageCount)
 		return cost, 1, err
 	}
-	pricing, err := s.resolver.ResolveAgentTextPricing(ctx, group.ID, account, billingModels...)
+	pricing, err := s.resolver.ResolveAgentTextPricingForUser(ctx, group.ID, userID, pricingAt, account, billingModels...)
 	if err != nil {
 		return nil, 0, err
 	}

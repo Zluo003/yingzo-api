@@ -116,7 +116,8 @@ func (h *AgentHandler) GetAgentPricingSnapshot(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "agent_pricing_unavailable", "message": "Unable to resolve current Agent pricing"}})
 		return
 	}
-	config, err := h.agentModels.GetConfig(c.Request.Context(), apiKey.Group.ID)
+	fetchedAt := time.Now().UTC()
+	config, nextBoundary, err := h.agentModels.GetConfigForUser(c.Request.Context(), apiKey.Group.ID, apiKey.UserID, fetchedAt)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"code": "agent_pricing_unavailable", "message": "Unable to resolve current Agent pricing"}})
 		return
@@ -181,7 +182,10 @@ func (h *AgentHandler) GetAgentPricingSnapshot(c *gin.Context) {
 		return rules[i].Resolution < rules[j].Resolution
 	})
 
-	fetchedAt := time.Now().UTC()
+	validUntil := fetchedAt.Add(agentPricingSnapshotTTL)
+	if nextBoundary != nil && nextBoundary.After(fetchedAt) && nextBoundary.Before(validUntil) {
+		validUntil = *nextBoundary
+	}
 	pricingHash := hashJSON(rules)
 	c.JSON(http.StatusOK, agentPricingSnapshot{
 		SchemaVersion:  "3.0.0",
@@ -189,6 +193,6 @@ func (h *AgentHandler) GetAgentPricingSnapshot(c *gin.Context) {
 		Currency:       "credit",
 		Rules:          rules,
 		FetchedAt:      fetchedAt,
-		ValidUntil:     fetchedAt.Add(agentPricingSnapshotTTL),
+		ValidUntil:     validUntil,
 	})
 }

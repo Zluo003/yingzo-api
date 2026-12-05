@@ -1,5 +1,6 @@
 import mediaInputAudit from './mediaInputAudit'
 import videoChannels from './videoChannels'
+import modelPromotions from './modelPromotions'
 import midjourney from './midjourney'
 import seedream from './seedream'
 import speech from './speech'
@@ -28,6 +29,7 @@ export default deepMergeMessages(
     seedream,
     speech,
     videoChannels,
+    modelPromotions,
     mediaInputAudit,
     suno,
     ...misc,

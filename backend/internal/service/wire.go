@@ -929,6 +929,7 @@ var ProviderSet = wire.NewSet(
 	NewPluginManager,
 	ProvidePluginHostInfo,
 	NewModelPlazaService,
+	NewModelPromotionService,
 	ProvideUserPlatformQuotaUsageFlusher,
 )
 

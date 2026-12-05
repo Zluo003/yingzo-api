@@ -120,10 +120,11 @@ func (s *MusicTaskService) Accept(ctx context.Context, key *APIKey, sub *UserSub
 	// uploadTask is the internal upload step of sample/uploadCover/createModel
 	// flows; its cost is bundled into those operation prices, so it never
 	// resolves or charges a price of its own.
+	now := time.Now()
 	var price float64
 	if r.Operation != "uploadTask" {
 		var err error
-		price, _, err = s.resolver.ResolveAgentMediaUnitPrice(ctx, *key.GroupID, PlatformOpenAI, AgentMediaTypeAudio, r.Mode(), SunoModel)
+		price, _, err = s.resolver.ResolveAgentMediaUnitPriceForUser(ctx, *key.GroupID, key.UserID, now, PlatformOpenAI, AgentMediaTypeAudio, r.Mode(), SunoModel)
 		if err != nil {
 			return nil, infraerrors.BadRequest("pricing_not_configured", "Configure and enable the requested Suno generation mode price")
 		}
@@ -151,7 +152,6 @@ func (s *MusicTaskService) Accept(ctx context.Context, key *APIKey, sub *UserSub
 		}
 	}
 	price = QuantizeUsageBillingAmount(price * r.PriceMultiplier())
-	now := time.Now()
 	id := "musictask_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	q := MusicTaskQuote{Model: SunoModel, Mode: r.Mode(), QuotaPlatform: PlatformOpenAI, PricingAt: now}
 	q.Charge = UsageBillingCommand{RequestID: "music:" + id + ":precharge", APIKeyID: key.ID, UserID: key.UserID, Model: SunoModel, MediaType: AgentMediaTypeAudio, APIKeyQuotaCost: price, APIKeyRateLimitCost: price}

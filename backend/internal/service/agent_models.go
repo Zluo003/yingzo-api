@@ -145,6 +145,7 @@ type AgentModelCatalogService struct {
 	accountRepo AccountRepository
 	groupRepo   GroupRepository
 	modelRepo   AgentModelRepository
+	promotions  *ModelPromotionService
 
 	// platformCache 缓存"模型 → 所属平台"，用于每个 Agent 请求的入口平台解析
 	// （account selection 需要按模型归属平台选号）。目录写入路径会主动失效，
@@ -174,6 +175,13 @@ type agentModelCatalogAccumulator struct {
 
 func NewAgentModelCatalogService(accountRepo AccountRepository, groupRepo GroupRepository, modelRepo AgentModelRepository) *AgentModelCatalogService {
 	return &AgentModelCatalogService{accountRepo: accountRepo, groupRepo: groupRepo, modelRepo: modelRepo}
+}
+
+// SetPromotionService attaches the user-scoped promotional discount evaluator.
+func (s *AgentModelCatalogService) SetPromotionService(promotions *ModelPromotionService) {
+	if s != nil {
+		s.promotions = promotions
+	}
 }
 
 func (s *AgentModelCatalogService) Sync(ctx context.Context, groupID int64) (*AgentModelCatalogConfig, error) {
@@ -230,6 +238,133 @@ func (s *AgentModelCatalogService) GetConfig(ctx context.Context, groupID int64)
 		return nil, err
 	}
 	return &AgentModelCatalogConfig{Models: models}, nil
+}
+
+// GetConfigForUser returns a deep-copied Agent catalog config with userID's active
+// promotional discounts applied at the given instant, along with the earliest upcoming
+// promotion start/end boundary strictly after at (if any).
+func (s *AgentModelCatalogService) GetConfigForUser(
+	ctx context.Context,
+	groupID int64,
+	userID int64,
+	at time.Time,
+) (*AgentModelCatalogConfig, *time.Time, error) {
+	cfg, err := s.GetConfig(ctx, groupID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if s == nil || s.promotions == nil || userID <= 0 {
+		return cfg, nil, nil
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	cloned := make([]AgentGroupModel, len(cfg.Models))
+	for i := range cfg.Models {
+		model := cloneAgentGroupModel(&cfg.Models[i])
+		if UsesAgentTokenPricing(model.MediaType, model.ModelCode) {
+			if model.RateMultiplier != nil {
+				eff, applied := s.promotions.ApplyTextRate(ctx, userID, at, model.Platform, model.ModelCode, *model.RateMultiplier)
+				if applied {
+					model.RateMultiplier = &eff
+				}
+			}
+		} else {
+			if model.InputImageUnitPrice != nil {
+				effInput, applied := s.promotions.ApplyInputImageUnitPrice(ctx, userID, at, model.Platform, model.ModelCode, model.InputImageUnitPrice)
+				if applied {
+					model.InputImageUnitPrice = effInput
+				}
+			}
+			for j := range model.Prices {
+				eff, applied := s.promotions.ApplyMediaUnitPrice(
+					ctx, userID, at, model.Platform, model.ModelCode,
+					model.Prices[j].VideoChannelID, model.Prices[j].Resolution, model.Prices[j].UnitPrice,
+				)
+				if applied {
+					model.Prices[j].UnitPrice = eff
+				}
+			}
+			for cIdx := range model.VideoChannels {
+				ch := &model.VideoChannels[cIdx]
+				for pIdx := range ch.Prices {
+					eff, applied := s.promotions.ApplyMediaUnitPrice(
+						ctx, userID, at, PlatformVideo, model.ModelCode,
+						ch.ID, ch.Prices[pIdx].Resolution, ch.Prices[pIdx].UnitPrice,
+					)
+					if applied {
+						ch.Prices[pIdx].UnitPrice = eff
+					}
+				}
+			}
+		}
+		cloned[i] = *model
+	}
+	return &AgentModelCatalogConfig{Models: cloned}, s.promotions.NextBoundaryAt(ctx, userID, at), nil
+}
+
+func cloneAgentGroupModel(src *AgentGroupModel) *AgentGroupModel {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	if src.RateMultiplier != nil {
+		v := *src.RateMultiplier
+		cp.RateMultiplier = &v
+	}
+	if src.FreeInputImages != nil {
+		v := *src.FreeInputImages
+		cp.FreeInputImages = &v
+	}
+	if src.InputImageUnitPrice != nil {
+		v := *src.InputImageUnitPrice
+		cp.InputImageUnitPrice = &v
+	}
+	if src.ExcludedAt != nil {
+		v := *src.ExcludedAt
+		cp.ExcludedAt = &v
+	}
+	if src.Prices != nil {
+		cp.Prices = make([]AgentModelPrice, len(src.Prices))
+		for i, p := range src.Prices {
+			if p.Enabled != nil {
+				e := *p.Enabled
+				p.Enabled = &e
+			}
+			cp.Prices[i] = p
+		}
+	}
+	if src.VideoChannels != nil {
+		cp.VideoChannels = make([]VideoChannel, len(src.VideoChannels))
+		for i, ch := range src.VideoChannels {
+			if ch.Prices != nil {
+				prices := make([]AgentModelPrice, len(ch.Prices))
+				for j, p := range ch.Prices {
+					if p.Enabled != nil {
+						e := *p.Enabled
+						p.Enabled = &e
+					}
+					prices[j] = p
+				}
+				ch.Prices = prices
+			}
+			if ch.Resolutions != nil {
+				ch.Resolutions = append([]string(nil), ch.Resolutions...)
+			}
+			if ch.Durations != nil {
+				ch.Durations = append([]int(nil), ch.Durations...)
+			}
+			if ch.DurationsByResolution != nil {
+				m := make(map[string][]int, len(ch.DurationsByResolution))
+				for k, v := range ch.DurationsByResolution {
+					m[k] = append([]int(nil), v...)
+				}
+				ch.DurationsByResolution = m
+			}
+			cp.VideoChannels[i] = ch
+		}
+	}
+	return &cp
 }
 
 // healAgentModelRows 对账分组模型表与目录账号池的当前发现结果：账号已声明、
@@ -442,6 +577,25 @@ func (s *AgentModelCatalogService) ResolveTextModelRate(ctx context.Context, gro
 	return 0, "", fmt.Errorf("%w for platform %s model %s", ErrAgentModelRateUnavailable, platform, firstAgentModelCandidate(models))
 }
 
+// ResolveTextModelRateForUser resolves the Agent text/token multiplier with userID's active promotional discount applied.
+func (s *AgentModelCatalogService) ResolveTextModelRateForUser(
+	ctx context.Context,
+	groupID int64,
+	userID int64,
+	at time.Time,
+	platform string,
+	models ...string,
+) (float64, string, error) {
+	rate, modelCode, err := s.ResolveTextModelRate(ctx, groupID, platform, models...)
+	if err != nil {
+		return 0, "", err
+	}
+	if s != nil && s.promotions != nil && userID > 0 {
+		rate, _ = s.promotions.ApplyTextRate(ctx, userID, at, platform, modelCode, rate)
+	}
+	return rate, modelCode, nil
+}
+
 func (s *AgentModelCatalogService) RequireAccountLanguageModel(ctx context.Context, groupID int64, account *Account, models ...string) (string, error) {
 	if s == nil || s.modelRepo == nil || account == nil {
 		return "", ErrAgentModelNotConfigured
@@ -491,6 +645,58 @@ func (s *AgentModelCatalogService) ResolveMediaUnitPrice(ctx context.Context, gr
 		return 0, "", err
 	}
 	return price.UnitPrice, model.ModelCode, nil
+}
+
+// ResolveMediaUnitPriceForUser resolves a media tier unit price with userID's active promotional discount applied.
+func (s *AgentModelCatalogService) ResolveMediaUnitPriceForUser(
+	ctx context.Context,
+	groupID int64,
+	userID int64,
+	at time.Time,
+	platform, mediaType, resolution string,
+	models ...string,
+) (float64, string, error) {
+	price, model, err := s.ResolveMediaPriceForUser(ctx, groupID, userID, at, platform, mediaType, resolution, models...)
+	if err != nil {
+		return 0, "", err
+	}
+	return price.UnitPrice, model.ModelCode, nil
+}
+
+// ResolveMediaPriceForUser resolves a deep-copied media price and model with userID's active
+// promotional discounts applied to both UnitPrice and InputImageUnitPrice.
+func (s *AgentModelCatalogService) ResolveMediaPriceForUser(
+	ctx context.Context,
+	groupID int64,
+	userID int64,
+	at time.Time,
+	platform string,
+	mediaType string,
+	resolution string,
+	models ...string,
+) (*AgentModelPrice, *AgentGroupModel, error) {
+	price, model, err := s.ResolveMediaPrice(ctx, groupID, platform, mediaType, resolution, models...)
+	if err != nil {
+		return nil, nil, err
+	}
+	priceCopy := *price
+	if price.Enabled != nil {
+		e := *price.Enabled
+		priceCopy.Enabled = &e
+	}
+	modelCopy := cloneAgentGroupModel(model)
+	if s != nil && s.promotions != nil && userID > 0 {
+		priceCopy.UnitPrice, _ = s.promotions.ApplyMediaUnitPrice(
+			ctx, userID, at, modelCopy.Platform, modelCopy.ModelCode,
+			priceCopy.VideoChannelID, priceCopy.Resolution, priceCopy.UnitPrice,
+		)
+		if modelCopy.InputImageUnitPrice != nil {
+			modelCopy.InputImageUnitPrice, _ = s.promotions.ApplyInputImageUnitPrice(
+				ctx, userID, at, modelCopy.Platform, modelCopy.ModelCode, modelCopy.InputImageUnitPrice,
+			)
+		}
+	}
+	return &priceCopy, modelCopy, nil
 }
 
 func (s *AgentModelCatalogService) ResolveMediaPrice(

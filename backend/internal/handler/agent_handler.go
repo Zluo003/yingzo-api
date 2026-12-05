@@ -141,7 +141,7 @@ func (h *AgentHandler) Models(c *gin.Context) {
 	// rather than as a plain provider model list. Keep the list envelope for the
 	// existing /v1/models surface, but publish the aggregate Agent capabilities
 	// that let the client select the correct native provider route per model.
-	config, configErr := h.agentModels.GetConfig(c.Request.Context(), apiKey.Group.ID)
+	config, _, configErr := h.agentModels.GetConfigForUser(c.Request.Context(), apiKey.Group.ID, apiKey.UserID, time.Now())
 	if configErr != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": "api_error", "message": "Agent model catalog is unavailable"}})
 		return
@@ -666,7 +666,7 @@ func (h *AgentHandler) calculateGenerationQuote(ctx context.Context, apiKey *ser
 			}
 			tier = midjourney.PriceTier()
 		}
-		platform, unitPrice, err := h.resolveAgentImageQuotePrice(ctx, apiKey.Group.ID, input.Platform, input.Model, tier)
+		platform, unitPrice, err := h.resolveAgentImageQuotePrice(ctx, apiKey.Group.ID, apiKey.UserID, time.Now(), input.Platform, input.Model, tier)
 		if err != nil {
 			return nil, infraerrors.ServiceUnavailable("generation_estimate_failed", "Unable to resolve current image pricing").WithCause(err)
 		}
@@ -744,6 +744,8 @@ func (h *AgentHandler) calculateGenerationQuote(ctx context.Context, apiKey *ser
 func (h *AgentHandler) resolveAgentImageQuotePrice(
 	ctx context.Context,
 	groupID int64,
+	userID int64,
+	at time.Time,
 	requestedPlatform string,
 	model string,
 	resolution string,
@@ -758,9 +760,11 @@ func (h *AgentHandler) resolveAgentImageQuotePrice(
 	}
 	matches := make([]match, 0, 1)
 	for _, platform := range platforms {
-		price, _, err := h.agentModels.ResolveMediaUnitPrice(
+		price, _, err := h.agentModels.ResolveMediaUnitPriceForUser(
 			ctx,
 			groupID,
+			userID,
+			at,
 			platform,
 			service.AgentMediaTypeImage,
 			resolution,

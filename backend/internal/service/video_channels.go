@@ -8,6 +8,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -241,6 +242,37 @@ func (s *AgentModelCatalogService) ResolveVideoChannelPrice(ctx context.Context,
 		}
 	}
 	return nil, nil, fmt.Errorf("%w: channel %s resolution %s", ErrVideoPricingRuleNotFound, channelID, resolution)
+}
+
+// ResolveVideoChannelPriceForUser resolves a deep-copied video channel tier price and model
+// with userID's active promotional discounts applied at the given instant.
+func (s *AgentModelCatalogService) ResolveVideoChannelPriceForUser(
+	ctx context.Context,
+	groupID int64,
+	userID int64,
+	at time.Time,
+	model, resolution, channelID string,
+) (*AgentModelPrice, *AgentGroupModel, error) {
+	if !IsSeedanceModel(model) {
+		return s.ResolveMediaPriceForUser(ctx, groupID, userID, at, PlatformVideo, AgentMediaTypeVideo, resolution, model)
+	}
+	price, entry, err := s.ResolveVideoChannelPrice(ctx, groupID, model, resolution, channelID)
+	if err != nil {
+		return nil, nil, err
+	}
+	priceCopy := *price
+	if price.Enabled != nil {
+		e := *price.Enabled
+		priceCopy.Enabled = &e
+	}
+	entryCopy := cloneAgentGroupModel(entry)
+	if s != nil && s.promotions != nil && userID > 0 {
+		priceCopy.UnitPrice, _ = s.promotions.ApplyMediaUnitPrice(
+			ctx, userID, at, PlatformVideo, entryCopy.ModelCode,
+			channelID, priceCopy.Resolution, priceCopy.UnitPrice,
+		)
+	}
+	return &priceCopy, entryCopy, nil
 }
 
 func (s *AgentModelCatalogService) attachVideoChannels(ctx context.Context, groupID int64, models []AgentGroupModel) error {

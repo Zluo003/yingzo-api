@@ -481,6 +481,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/model-promotions',
+    name: 'AdminModelPromotions',
+    component: () => import('@/views/admin/ModelPromotionsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Promotional Discounts',
+      titleKey: 'modelPromotions.title',
+      descriptionKey: 'modelPromotions.description'
+    }
+  },
+  {
     path: '/admin/desktop-updates',
     name: 'AdminDesktopUpdates',
     component: () => import('@/views/admin/DesktopUpdatesView.vue'),

@@ -395,7 +395,7 @@ func (s *VideoService) estimateGenerationCost(
 		if s.agentModels == nil {
 			return nil, nil, nil, videoBadRequest("video_pricing_rule_not_found", "Video pricing rule is not configured")
 		}
-		price, agentModel, priceErr := s.agentModels.ResolveVideoChannelPrice(ctx, apiKey.Group.ID, normalized.Model, normalized.Resolution, normalized.VideoChannelID)
+		price, agentModel, priceErr := s.agentModels.ResolveVideoChannelPriceForUser(ctx, apiKey.Group.ID, apiKey.UserID, time.Now(), normalized.Model, normalized.Resolution, normalized.VideoChannelID)
 		if priceErr != nil {
 			return nil, nil, nil, videoBadRequest("video_pricing_rule_not_found", "Video pricing rule is not configured")
 		}

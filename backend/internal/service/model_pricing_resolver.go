@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 )
 
 // PricingSource 定价来源标识
@@ -66,6 +67,14 @@ func (r *ModelPricingResolver) ResolveAgentMediaUnitPrice(ctx context.Context, g
 		return 0, "", ErrAgentModelCatalogUnavailable
 	}
 	return r.agentModelCatalog.ResolveMediaUnitPrice(ctx, groupID, platform, mediaType, resolution, models...)
+}
+
+// ResolveAgentMediaUnitPriceForUser resolves an Agent media tier unit price with userID's active promotional discount applied.
+func (r *ModelPricingResolver) ResolveAgentMediaUnitPriceForUser(ctx context.Context, groupID, userID int64, at time.Time, platform, mediaType, resolution string, models ...string) (float64, string, error) {
+	if r == nil || r.agentModelCatalog == nil {
+		return 0, "", ErrAgentModelCatalogUnavailable
+	}
+	return r.agentModelCatalog.ResolveMediaUnitPriceForUser(ctx, groupID, userID, at, platform, mediaType, resolution, models...)
 }
 
 // NewModelPricingResolver 创建定价解析器实例

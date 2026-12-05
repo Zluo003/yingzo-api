@@ -7,6 +7,7 @@ export default {
     modelPlaza: '模型广场',
     apiDocs: '接口文档',
     yingzoAgent: 'Yingzo Agent',
+    modelPromotions: '促销折扣',
   },
   apiDocs: {
     title: '接口文档',

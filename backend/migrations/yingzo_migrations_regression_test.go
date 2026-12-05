@@ -16,6 +16,7 @@ func TestAgentGatewayMigrationsAreForwardOnly(t *testing.T) {
 		"165_yingzo_agent_group_private.sql",
 		"167_yingzo_agent_model_pricing.sql",
 		"169_require_agent_image_generation.sql",
+		"273_model_promotions.sql",
 	} {
 		content, err := FS.ReadFile(name)
 		require.NoError(t, err)

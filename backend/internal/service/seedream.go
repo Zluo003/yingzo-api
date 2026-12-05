@@ -378,7 +378,7 @@ func (s *DurableImageService) seedreamQuote(ctx context.Context, key *APIKey, su
 	q.Usage.ImageSize = &q.Size
 	free, price := SeedreamDefaultFreeInputs(r.Model), 0.0
 	if key.Group.IsAgent() {
-		_, model, e := s.resolver.agentModelCatalog.ResolveMediaPrice(ctx, *key.GroupID, PlatformOpenAI, AgentMediaTypeImage, "1K", r.Model)
+		_, model, e := s.resolver.agentModelCatalog.ResolveMediaPriceForUser(ctx, *key.GroupID, key.UserID, q.PricingAt, PlatformOpenAI, AgentMediaTypeImage, "1K", r.Model)
 		if e != nil {
 			return q, e
 		}

@@ -13,6 +13,22 @@ export function modelPriceRange(prices, field) {
   const max = Math.max(...values);
   return format(min) === format(max) ? format(min) : `${format(min)} – ${format(max)}`;
 }
+export function modelOriginalPriceRange(prices, field) {
+  const originalField = `original_${field}`;
+  const hasDiscount = prices.some(price => {
+    const current = price[field];
+    const original = price[originalField];
+    return typeof current === 'number' && Number.isFinite(current) && typeof original === 'number' && Number.isFinite(original) && original > current;
+  });
+  if (!hasDiscount) return '';
+  const values = prices.map(price => {
+    const original = price[originalField];
+    if (typeof original === 'number' && Number.isFinite(original) && original >= 0) return original;
+    return price[field];
+  }).filter(value => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  if (!values.length) return '';
+  return modelPriceRange(values.map(v => ({ value: v })), 'value');
+}
 export function modelPriceUnit(unit) {
   return {
     second: tr("秒"),

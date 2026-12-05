@@ -245,8 +245,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 		multiplier = execution.Quote.Multiplier
 	} else if agentGroup {
+		agentUserID := apiKey.UserID
+		if agentUserID == 0 && user != nil {
+			agentUserID = user.ID
+		}
 		agentCost, agentMultiplier, agentErr := s.calculateOpenAIAgentRecordUsageCost(
-			ctx, result, apiKey, account, billingModels, tokens, serviceTier, longContextBillingGate,
+			ctx, result, apiKey, agentUserID, account, billingModels, tokens, serviceTier, longContextBillingGate, pricingAt,
 		)
 		if agentErr != nil {
 			return agentErr
@@ -623,7 +627,7 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
 			if platform == "" {
 				platform = PlatformOpenAI
 			}
-			unitPrice, _, err := s.resolver.ResolveAgentMediaUnitPrice(ctx, apiKey.Group.ID, platform, AgentMediaTypeImage, result.ImageSize, billingModels...)
+			unitPrice, _, err := s.resolver.ResolveAgentMediaUnitPriceForUser(ctx, apiKey.Group.ID, apiKey.UserID, pricingAt, platform, AgentMediaTypeImage, result.ImageSize, billingModels...)
 			if err != nil {
 				return nil, err
 			}
@@ -736,19 +740,21 @@ func (s *OpenAIGatewayService) calculateOpenAIAgentRecordUsageCost(
 	ctx context.Context,
 	result *OpenAIForwardResult,
 	apiKey *APIKey,
+	userID int64,
 	account *Account,
 	billingModels []string,
 	tokens UsageTokens,
 	serviceTier string,
 	longContextBillingGate *bool,
+	pricingAt time.Time,
 ) (*CostBreakdown, float64, error) {
 	if apiKey == nil || apiKey.Group == nil || s.resolver == nil {
 		return nil, 0, ErrAgentChannelPricingUnavailable
 	}
 	group := apiKey.Group
 	if result != nil && result.ImageCount > 0 {
-		unitPrice, _, err := s.resolver.ResolveAgentMediaUnitPrice(
-			ctx, group.ID, agentPricingAccountPlatform(group, account), AgentMediaTypeImage, result.ImageSize, billingModels...,
+		unitPrice, _, err := s.resolver.ResolveAgentMediaUnitPriceForUser(
+			ctx, group.ID, userID, pricingAt, agentPricingAccountPlatform(group, account), AgentMediaTypeImage, result.ImageSize, billingModels...,
 		)
 		if err != nil {
 			return nil, 0, err
@@ -756,14 +762,14 @@ func (s *OpenAIGatewayService) calculateOpenAIAgentRecordUsageCost(
 		cost, err := s.billingService.CalculateConfiguredAgentImageCost(unitPrice, result.ImageCount)
 		return cost, 1, err
 	}
-	pricing, err := s.resolver.ResolveAgentTextPricing(ctx, group.ID, account, billingModels...)
+	pricing, err := s.resolver.ResolveAgentTextPricingForUser(ctx, group.ID, userID, pricingAt, account, billingModels...)
 	if err != nil {
 		return nil, 0, err
 	}
 	cost, err := s.billingService.CalculateCostUnified(CostInput{
 		Ctx: ctx, Model: pricing.BillingModel,
 		GroupID: &group.ID, Group: group,
-		Tokens: tokens, RequestCount: 1, RateMultiplier: pricing.RateMultiplier,
+		Tokens: tokens, RequestCount: 1, RateMultiplier: pricing.RateMultiplier, PricingAt: pricingAt,
 		ServiceTier: serviceTier, Resolver: s.resolver, Resolved: pricing.Resolved,
 		LongContextBillingEnabled: longContextBillingGate,
 	})

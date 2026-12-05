@@ -11,24 +11,32 @@ import (
 // YingzoModelPrice contains final customer prices only: no account, channel or
 // supplier-cost metadata. Token prices are CNY per million tokens.
 type YingzoModelPrice struct {
-	VideoChannelID   string   `json:"video_channel_id,omitempty"`
-	VideoChannelName string   `json:"video_channel_name,omitempty"`
-	Unit             string   `json:"unit"`
-	Resolution       string   `json:"resolution,omitempty"`
-	UnitPrice        *float64 `json:"unit_price,omitempty"`
-	InputPrice       *float64 `json:"input_price,omitempty"`
-	OutputPrice      *float64 `json:"output_price,omitempty"`
-	CacheRead        *float64 `json:"cache_read_price,omitempty"`
-	CacheWrite       *float64 `json:"cache_write_price,omitempty"`
-	CacheWrite1h     *float64 `json:"cache_write_1h_price,omitempty"`
+	VideoChannelID       string   `json:"video_channel_id,omitempty"`
+	VideoChannelName     string   `json:"video_channel_name,omitempty"`
+	Unit                 string   `json:"unit"`
+	Resolution           string   `json:"resolution,omitempty"`
+	PromotionApplied     bool     `json:"promotion_applied,omitempty"`
+	UnitPrice            *float64 `json:"unit_price,omitempty"`
+	OriginalUnitPrice    *float64 `json:"original_unit_price,omitempty"`
+	InputPrice           *float64 `json:"input_price,omitempty"`
+	OriginalInputPrice   *float64 `json:"original_input_price,omitempty"`
+	OutputPrice          *float64 `json:"output_price,omitempty"`
+	OriginalOutputPrice  *float64 `json:"original_output_price,omitempty"`
+	CacheRead            *float64 `json:"cache_read_price,omitempty"`
+	OriginalCacheRead    *float64 `json:"original_cache_read_price,omitempty"`
+	CacheWrite           *float64 `json:"cache_write_price,omitempty"`
+	OriginalCacheWrite   *float64 `json:"original_cache_write_price,omitempty"`
+	CacheWrite1h         *float64 `json:"cache_write_1h_price,omitempty"`
+	OriginalCacheWrite1h *float64 `json:"original_cache_write_1h_price,omitempty"`
 }
 
 type YingzoPlazaModel struct {
-	ModelCode     string             `json:"model_code"`
-	Platform      string             `json:"platform"`
-	MediaType     string             `json:"media_type"`
-	PricingStatus string             `json:"pricing_status"`
-	Prices        []YingzoModelPrice `json:"prices"`
+	ModelCode        string             `json:"model_code"`
+	Platform         string             `json:"platform"`
+	MediaType        string             `json:"media_type"`
+	PricingStatus    string             `json:"pricing_status"`
+	PromotionApplied bool               `json:"promotion_applied,omitempty"`
+	Prices           []YingzoModelPrice `json:"prices"`
 }
 
 type YingzoModelPlaza struct {
@@ -37,10 +45,15 @@ type YingzoModelPlaza struct {
 	Models   []YingzoPlazaModel `json:"models"`
 }
 
-// ListYingzoModels enumerates the configured Agent catalogue, never the general
-// channel catalogue. Enabled entries remain visible even if availability is
-// temporarily false or pricing is incomplete. This read does not sync/mutate it.
+// ListYingzoModels enumerates the configured Agent catalogue with global public prices
+// (no user-specific promotional discount applied).
 func (s *ModelPlazaService) ListYingzoModels(ctx context.Context, catalog *AgentModelCatalogService, groupID int64) (*YingzoModelPlaza, error) {
+	return s.ListYingzoModelsForUser(ctx, catalog, groupID, 0)
+}
+
+// ListYingzoModelsForUser enumerates the configured Agent catalogue for userID, applying
+// any active promotional discounts while preserving the global public price in original_*.
+func (s *ModelPlazaService) ListYingzoModelsForUser(ctx context.Context, catalog *AgentModelCatalogService, groupID, userID int64) (*YingzoModelPlaza, error) {
 	if catalog == nil || catalog.modelRepo == nil {
 		return nil, ErrAgentModelCatalogUnavailable
 	}
@@ -70,13 +83,23 @@ func (s *ModelPlazaService) ListYingzoModels(ctx context.Context, catalog *Agent
 			continue
 		}
 		entry := YingzoPlazaModel{ModelCode: model.ModelCode, Platform: model.Platform, MediaType: model.MediaType, PricingStatus: "unavailable", Prices: []YingzoModelPrice{}}
-		if model.MediaType == AgentMediaTypeText {
-			entry.Prices = s.yingzoTextPrices(ctx, groupID, model, byModel[agentModelKey(model.Platform, model.ModelCode)], result.AsOf)
+		if UsesAgentTokenPricing(model.MediaType, model.ModelCode) {
+			entry.Prices = s.yingzoTextPricesForUser(ctx, catalog, groupID, userID, model, byModel[agentModelKey(model.Platform, model.ModelCode)], result.AsOf)
 		} else if IsSeedanceModel(model.ModelCode) && model.MediaType == AgentMediaTypeVideo {
 			for _, ch := range PublicVideoChannels(model.VideoChannels) {
 				for _, p := range ch.Prices {
-					value := p.UnitPrice
-					entry.Prices = append(entry.Prices, YingzoModelPrice{VideoChannelID: ch.ID, VideoChannelName: ch.Name, Unit: p.BillingUnit, Resolution: p.Resolution, UnitPrice: &value})
+					orig := p.UnitPrice
+					value := orig
+					mp := YingzoModelPrice{VideoChannelID: ch.ID, VideoChannelName: ch.Name, Unit: p.BillingUnit, Resolution: p.Resolution, UnitPrice: &value}
+					if userID > 0 && catalog.promotions != nil {
+						if eff, applied := catalog.promotions.ApplyMediaUnitPrice(ctx, userID, result.AsOf, PlatformVideo, model.ModelCode, ch.ID, p.Resolution, orig); applied && eff < orig {
+							value = eff
+							mp.UnitPrice = &value
+							mp.OriginalUnitPrice = &orig
+							mp.PromotionApplied = true
+						}
+					}
+					entry.Prices = append(entry.Prices, mp)
 				}
 			}
 		} else {
@@ -91,8 +114,24 @@ func (s *ModelPlazaService) ListYingzoModels(ctx context.Context, catalog *Agent
 				if model.ModelCode == MidjourneyModel && !IsMidjourneyPriceTier(price.Resolution) {
 					continue
 				}
-				value := price.UnitPrice
-				entry.Prices = append(entry.Prices, YingzoModelPrice{Unit: unit, Resolution: price.Resolution, UnitPrice: &value})
+				orig := price.UnitPrice
+				value := orig
+				mp := YingzoModelPrice{Unit: unit, Resolution: price.Resolution, UnitPrice: &value}
+				if userID > 0 && catalog.promotions != nil {
+					if eff, applied := catalog.promotions.ApplyMediaUnitPrice(ctx, userID, result.AsOf, model.Platform, model.ModelCode, "", price.Resolution, orig); applied && eff < orig {
+						value = eff
+						mp.UnitPrice = &value
+						mp.OriginalUnitPrice = &orig
+						mp.PromotionApplied = true
+					}
+				}
+				entry.Prices = append(entry.Prices, mp)
+			}
+		}
+		for _, p := range entry.Prices {
+			if p.PromotionApplied {
+				entry.PromotionApplied = true
+				break
 			}
 		}
 		if len(entry.Prices) > 0 {
@@ -114,10 +153,16 @@ func validYingzoPrice(value float64) bool {
 	return value >= 0 && !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
-func (s *ModelPlazaService) yingzoTextPrices(ctx context.Context, groupID int64, model AgentGroupModel, accounts []*Account, at time.Time) []YingzoModelPrice {
+func (s *ModelPlazaService) yingzoTextPricesForUser(ctx context.Context, catalog *AgentModelCatalogService, groupID, userID int64, model AgentGroupModel, accounts []*Account, at time.Time) []YingzoModelPrice {
 	prices := []YingzoModelPrice{}
 	if model.RateMultiplier == nil || !validYingzoPrice(*model.RateMultiplier) || s.resolver == nil || s.billingService == nil {
 		return prices
+	}
+	baseRate := *model.RateMultiplier
+	effRate := baseRate
+	promoApplied := false
+	if userID > 0 && catalog != nil && catalog.promotions != nil {
+		effRate, promoApplied = catalog.promotions.ApplyTextRate(ctx, userID, at, model.Platform, model.ModelCode, baseRate)
 	}
 	// A direct Agent-group channel price is valid even when no account currently
 	// advertises the model. Otherwise resolve each eligible account's source group
@@ -129,9 +174,18 @@ func (s *ModelPlazaService) yingzoTextPrices(ctx context.Context, groupID int64,
 		if err != nil {
 			continue
 		}
-		price, err := s.yingzoResolvedPrice(ctx, model, resolved, at)
+		basePrice, err := s.yingzoResolvedPrice(ctx, model, resolved, at)
 		if err != nil {
 			continue
+		}
+		price := basePrice
+		if promoApplied && effRate < baseRate {
+			discountedModel := model
+			r := effRate
+			discountedModel.RateMultiplier = &r
+			if discounted, dErr := s.yingzoResolvedPrice(ctx, discountedModel, resolved, at); dErr == nil {
+				price = applyOriginalTextPriceFields(discounted, basePrice)
+			}
 		}
 		key, _ := json.Marshal(price)
 		if !seen[string(key)] {
@@ -140,6 +194,42 @@ func (s *ModelPlazaService) yingzoTextPrices(ctx context.Context, groupID int64,
 		}
 	}
 	return prices
+}
+
+func applyOriginalTextPriceFields(discounted, base YingzoModelPrice) YingzoModelPrice {
+	changed := false
+	if discounted.UnitPrice != nil && base.UnitPrice != nil && *discounted.UnitPrice < *base.UnitPrice {
+		orig := *base.UnitPrice
+		discounted.OriginalUnitPrice = &orig
+		changed = true
+	}
+	if discounted.InputPrice != nil && base.InputPrice != nil && *discounted.InputPrice < *base.InputPrice {
+		orig := *base.InputPrice
+		discounted.OriginalInputPrice = &orig
+		changed = true
+	}
+	if discounted.OutputPrice != nil && base.OutputPrice != nil && *discounted.OutputPrice < *base.OutputPrice {
+		orig := *base.OutputPrice
+		discounted.OriginalOutputPrice = &orig
+		changed = true
+	}
+	if discounted.CacheRead != nil && base.CacheRead != nil && *discounted.CacheRead < *base.CacheRead {
+		orig := *base.CacheRead
+		discounted.OriginalCacheRead = &orig
+		changed = true
+	}
+	if discounted.CacheWrite != nil && base.CacheWrite != nil && *discounted.CacheWrite < *base.CacheWrite {
+		orig := *base.CacheWrite
+		discounted.OriginalCacheWrite = &orig
+		changed = true
+	}
+	if discounted.CacheWrite1h != nil && base.CacheWrite1h != nil && *discounted.CacheWrite1h < *base.CacheWrite1h {
+		orig := *base.CacheWrite1h
+		discounted.OriginalCacheWrite1h = &orig
+		changed = true
+	}
+	discounted.PromotionApplied = changed
+	return discounted
 }
 
 func (s *ModelPlazaService) yingzoResolvedPrice(ctx context.Context, model AgentGroupModel, resolved *ResolvedPricing, at time.Time) (YingzoModelPrice, error) {
