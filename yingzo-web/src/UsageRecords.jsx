@@ -59,12 +59,15 @@ export default function UsageRecords({
   return <>
     <div className="usage-table-scroll">
       <div className="usage-table">
-        <div className="table-head usage-head"><span>{tr("时间")}</span><span>{tr("类型")}</span><span>{tr("模型")}</span><span>{tr("用时")}</span><span>{tr("消耗")}</span><span aria-hidden="true" /></div>
+        <div className="table-head usage-head"><span>{tr("时间")}</span><span>{tr("API Key")}</span><span>{tr("类型")}</span><span>{tr("模型")}</span><span>{tr("用时")}</span><span>{tr("消耗")}</span><span aria-hidden="true" /></div>
         {rows.length ? rows.map((row, i) => {
           const refunded = isRefund(row);
           const error = refundError(row);
+          const keyName = row.api_key?.name || (row.api_key_id ? `#${row.api_key_id}` : '—');
+          const keyDeleted = Boolean(row.api_key?.deleted_at);
           return <div className="table-row usage-row" key={row.id || i}>
             <span>{dateTime(row.created_at)}</span>
+            <span className="usage-key-cell"><span className="usage-key-name">{keyName}</span>{keyDeleted && <span className="usage-key-deleted">{tr("已删除")}</span>}</span>
             <span>{usageType(row)}</span>
             <span className="usage-model">{row.model || '—'}</span>
             <span>{refunded ? <span className="usage-refund" title={row.funds_event === 'settlement_refund' ? tr("结算差额已退回") : tr("费用已退回")}>{tr("已退费")}</span> : duration(row.duration_ms)}</span>

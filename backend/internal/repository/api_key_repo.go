@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -43,13 +44,18 @@ func (r *apiKeyRepository) activeQuery() *dbent.APIKeyQuery {
 }
 
 func (r *apiKeyRepository) Create(ctx context.Context, key *service.APIKey) error {
-	builder := r.client.APIKey.Create().
+	return createAPIKeyWithClient(ctx, clientFromContext(ctx, r.client), key)
+}
+
+func createAPIKeyWithClient(ctx context.Context, client *dbent.Client, key *service.APIKey) error {
+	builder := client.APIKey.Create().
 		SetUserID(key.UserID).
 		SetKey(key.Key).
 		SetName(key.Name).
 		SetStatus(key.Status).
 		SetNillableGroupID(key.GroupID).
 		SetNillableLastUsedAt(key.LastUsedAt).
+		SetQuotaEnabled(key.QuotaEnabled).
 		SetQuota(key.Quota).
 		SetQuotaUsed(key.QuotaUsed).
 		SetNillableExpiresAt(key.ExpiresAt).
@@ -74,6 +80,157 @@ func (r *apiKeyRepository) Create(ctx context.Context, key *service.APIKey) erro
 	return translatePersistenceError(err, nil, service.ErrAPIKeyExists)
 }
 
+func (r *apiKeyRepository) beginAPIKeyTx(ctx context.Context) (context.Context, *dbent.Client, *dbent.Tx, error) {
+	if existingTx := dbent.TxFromContext(ctx); existingTx != nil {
+		return ctx, existingTx.Client(), nil, nil
+	}
+	tx, err := r.client.Tx(ctx)
+	switch {
+	case errors.Is(err, dbent.ErrTxStarted):
+		return ctx, r.client, nil, nil
+	case err != nil:
+		return ctx, nil, nil, err
+	default:
+		return dbent.NewTxContext(ctx, tx), tx.Client(), tx, nil
+	}
+}
+
+func (r *apiKeyRepository) CreateWithAllocatedQuota(ctx context.Context, key *service.APIKey, initialQuota float64) error {
+	txCtx, txClient, ownedTx, err := r.beginAPIKeyTx(ctx)
+	if err != nil {
+		return err
+	}
+	if ownedTx != nil {
+		defer func() { _ = ownedTx.Rollback() }()
+	}
+
+	txExec := entClientSQLExecutor(txClient, r.sql)
+	lockQuery := `SELECT balance FROM users WHERE id = $1 AND deleted_at IS NULL`
+	if txClient.Driver().Dialect() == dialect.Postgres {
+		lockQuery += ` FOR UPDATE`
+	}
+	var balance float64
+	if err := scanSingleRow(txCtx, txExec, lockQuery, []any{key.UserID}, &balance); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return service.ErrUserNotFound
+		}
+		return err
+	}
+
+	allocated, err := queryUserAllocatedQuota(txCtx, txExec, key.UserID)
+	if err != nil {
+		return err
+	}
+	pool := service.QuantizeUsageBillingAmount(math.Max(0, balance-allocated))
+	required := service.QuantizeUsageBillingAmount(initialQuota)
+	if required > pool {
+		return service.ErrInsufficientUnallocatedBalance
+	}
+
+	if err := createAPIKeyWithClient(txCtx, txClient, key); err != nil {
+		return err
+	}
+	if ownedTx != nil {
+		return ownedTx.Commit()
+	}
+	return nil
+}
+
+func (r *apiKeyRepository) MutateAPIKeyWithQuota(
+	ctx context.Context,
+	userID, keyID int64,
+	fn func(current *service.APIKey, userBalance, otherAllocated float64) (service.APIKeyUpdateFields, error),
+) (*service.APIKey, error) {
+	txCtx, txClient, ownedTx, err := r.beginAPIKeyTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ownedTx != nil {
+		defer func() { _ = ownedTx.Rollback() }()
+	}
+
+	txExec := entClientSQLExecutor(txClient, r.sql)
+	isPostgres := txClient.Driver().Dialect() == dialect.Postgres
+
+	// 始终先锁 users 行再锁 api_keys 行，与计费扣款事务加锁顺序一致，避免并发死锁。
+	userLockQuery := `SELECT balance FROM users WHERE id = $1 AND deleted_at IS NULL`
+	if isPostgres {
+		userLockQuery += ` FOR UPDATE`
+	}
+	var balance float64
+	if err := scanSingleRow(txCtx, txExec, userLockQuery, []any{userID}, &balance); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, service.ErrUserNotFound
+		}
+		return nil, err
+	}
+
+	keyLockQuery := `SELECT user_id FROM api_keys WHERE id = $1 AND deleted_at IS NULL`
+	if isPostgres {
+		keyLockQuery += ` FOR UPDATE`
+	}
+	var ownerID int64
+	if err := scanSingleRow(txCtx, txExec, keyLockQuery, []any{keyID}, &ownerID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, service.ErrAPIKeyNotFound
+		}
+		return nil, err
+	}
+	if ownerID != userID {
+		return nil, service.ErrInsufficientPerms
+	}
+
+	m, err := txClient.APIKey.Query().
+		Where(apikey.IDEQ(keyID), apikey.DeletedAtIsNil()).
+		WithUser().
+		WithGroup().
+		Only(txCtx)
+	if err != nil {
+		if dbent.IsNotFound(err) {
+			return nil, service.ErrAPIKeyNotFound
+		}
+		return nil, err
+	}
+	current := apiKeyEntityToService(m)
+
+	otherAllocated, err := queryUserAllocatedQuotaExcludingKey(txCtx, txExec, userID, keyID)
+	if err != nil {
+		return nil, err
+	}
+	if current.User != nil {
+		current.User.Balance = balance
+		currentRem := 0.0
+		if current.HasQuotaLimit() {
+			currentRem = current.GetQuotaRemaining()
+		}
+		current.User.AllocatedQuota = service.QuantizeUsageBillingAmount(otherAllocated + currentRem)
+	}
+
+	fields, err := fn(current, balance, otherAllocated)
+	if err != nil {
+		return nil, err
+	}
+	if !fields.IsEmpty() {
+		if err := r.Update(txCtx, current, fields); err != nil {
+			return nil, err
+		}
+	}
+	if current.User != nil {
+		newRem := 0.0
+		if current.HasQuotaLimit() {
+			newRem = current.GetQuotaRemaining()
+		}
+		current.User.AllocatedQuota = service.QuantizeUsageBillingAmount(otherAllocated + newRem)
+	}
+
+	if ownedTx != nil {
+		if err := ownedTx.Commit(); err != nil {
+			return nil, err
+		}
+	}
+	return current, nil
+}
+
 func (r *apiKeyRepository) GetByID(ctx context.Context, id int64) (*service.APIKey, error) {
 	m, err := r.activeQuery().
 		Where(apikey.IDEQ(id)).
@@ -86,7 +243,97 @@ func (r *apiKeyRepository) GetByID(ctx context.Context, id int64) (*service.APIK
 		}
 		return nil, err
 	}
-	return apiKeyEntityToService(m), nil
+	out := apiKeyEntityToService(m)
+	if err := r.attachUserAllocatedQuota(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetDeleteMetadata 获取删除所需的最少字段，包括是否启用配额以便删除后按需失效余额池缓存。
+func (r *apiKeyRepository) GetDeleteMetadata(ctx context.Context, id int64) (string, int64, bool, error) {
+	m, err := r.activeQuery().
+		Where(apikey.IDEQ(id)).
+		Select(apikey.FieldKey, apikey.FieldUserID, apikey.FieldQuotaEnabled, apikey.FieldQuota).
+		Only(ctx)
+	if err != nil {
+		if dbent.IsNotFound(err) {
+			return "", 0, false, service.ErrAPIKeyNotFound
+		}
+		return "", 0, false, err
+	}
+	return m.Key, m.UserID, m.QuotaEnabled || m.Quota > 0, nil
+}
+
+// GetOwnerIDIncludeDeleted 查询 API Key 所有者 ID（包含已软删除记录），用于历史使用记录筛选鉴权。
+func (r *apiKeyRepository) GetOwnerIDIncludeDeleted(ctx context.Context, id int64) (int64, error) {
+	m, err := r.client.APIKey.Query().
+		Where(apikey.IDEQ(id)).
+		Select(apikey.FieldUserID).
+		Only(mixins.SkipSoftDelete(ctx))
+	if err != nil {
+		if dbent.IsNotFound(err) {
+			return 0, service.ErrAPIKeyNotFound
+		}
+		return 0, err
+	}
+	return m.UserID, nil
+}
+
+// ListUsageFilterOptions 返回用户可用于使用记录筛选的 API Key 选项：
+// 包含当前全部活跃 Key 以及存在历史消费记录的已软删除 Key，绝不返回 key 凭据。
+func (r *apiKeyRepository) ListUsageFilterOptions(ctx context.Context, userID int64) (result []service.APIKeyFilterOption, err error) {
+	exec := txAwareSQLExecutor(ctx, r.sql, r.client)
+	if exec == nil {
+		return []service.APIKeyFilterOption{}, nil
+	}
+	const query = `
+		SELECT id, name, status, (deleted_at IS NOT NULL) AS deleted
+		FROM api_keys
+		WHERE user_id = $1
+		  AND (
+			deleted_at IS NULL
+			OR EXISTS (
+				SELECT 1 FROM usage_logs ul
+				WHERE ul.user_id = $1 AND ul.api_key_id = api_keys.id
+			)
+		  )
+		ORDER BY (deleted_at IS NOT NULL) ASC, created_at DESC, id DESC
+	`
+	rows, err := exec.QueryContext(ctx, query, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}()
+
+	out := make([]service.APIKeyFilterOption, 0)
+	for rows.Next() {
+		var item service.APIKeyFilterOption
+		if err := rows.Scan(&item.ID, &item.Name, &item.Status, &item.Deleted); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *apiKeyRepository) attachUserAllocatedQuota(ctx context.Context, out *service.APIKey) error {
+	if out == nil || out.User == nil {
+		return nil
+	}
+	allocated, err := queryUserAllocatedQuota(ctx, txAwareSQLExecutor(ctx, r.sql, r.client), out.User.ID)
+	if err != nil {
+		return err
+	}
+	out.User.AllocatedQuota = allocated
+	return nil
 }
 
 // GetKeyAndOwnerID 根据 API Key ID 获取其 key 与所有者（用户）ID。
@@ -124,7 +371,11 @@ func (r *apiKeyRepository) GetByKey(ctx context.Context, key string) (*service.A
 		}
 		return nil, err
 	}
-	return apiKeyEntityToService(m), nil
+	out := apiKeyEntityToService(m)
+	if err := r.attachUserAllocatedQuota(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*service.APIKey, error) {
@@ -138,6 +389,7 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 			apikey.FieldStatus,
 			apikey.FieldIPWhitelist,
 			apikey.FieldIPBlacklist,
+			apikey.FieldQuotaEnabled,
 			apikey.FieldQuota,
 			apikey.FieldQuotaUsed,
 			apikey.FieldExpiresAt,
@@ -244,7 +496,11 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 		}
 		return nil, err
 	}
-	return apiKeyEntityToService(m), nil
+	out := apiKeyEntityToService(m)
+	if err := r.attachUserAllocatedQuota(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey, fields service.APIKeyUpdateFields) error {
@@ -268,6 +524,9 @@ func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey, fiel
 	}
 	if fields.Status {
 		builder.SetStatus(key.Status)
+	}
+	if fields.QuotaEnabled {
+		builder.SetQuotaEnabled(key.QuotaEnabled)
 	}
 	if fields.Quota {
 		builder.SetQuota(key.Quota)
@@ -782,7 +1041,7 @@ func (r *apiKeyRepository) IncrementQuotaUsedAndGetState(ctx context.Context, id
 		SET
 			quota_used = quota_used + $1,
 			status = CASE
-				WHEN quota > 0 AND quota_used + $1 >= quota THEN $2
+				WHEN (quota_enabled = TRUE OR quota > 0) AND quota_used + $1 >= quota THEN $2
 				ELSE status
 			END,
 			updated_at = NOW()
@@ -888,7 +1147,9 @@ func apiKeyEntityToService(m *dbent.APIKey) *service.APIKey {
 		LastUsedAt:    m.LastUsedAt,
 		CreatedAt:     m.CreatedAt,
 		UpdatedAt:     m.UpdatedAt,
+		DeletedAt:     m.DeletedAt,
 		GroupID:       m.GroupID,
+		QuotaEnabled:  m.QuotaEnabled,
 		Quota:         m.Quota,
 		QuotaUsed:     m.QuotaUsed,
 		ExpiresAt:     m.ExpiresAt,

@@ -186,7 +186,16 @@ func (r *usageBillingRepository) applyUsageBillingEffects(ctx context.Context, t
 	}
 
 	if cmd.BalanceCost > 0 {
-		newBalance, sufficient, err := deductUsageBillingBalance(ctx, tx, cmd.UserID, cmd.BalanceCost, cmd.RequiresSufficientBalance())
+		var (
+			newBalance float64
+			sufficient bool
+			err        error
+		)
+		if !cmd.APIKeyHasQuota && cmd.APIKeyID > 0 {
+			newBalance, sufficient, err = deductUsageBillingUnallocatedBalance(ctx, tx, cmd.UserID, cmd.BalanceCost, cmd.RequiresSufficientBalance())
+		} else {
+			newBalance, sufficient, err = deductUsageBillingBalance(ctx, tx, cmd.UserID, cmd.BalanceCost, cmd.RequiresSufficientBalance())
+		}
 		if err != nil {
 			return err
 		}
@@ -202,7 +211,7 @@ func (r *usageBillingRepository) applyUsageBillingEffects(ctx context.Context, t
 	}
 
 	if cmd.APIKeyQuotaCost > 0 {
-		exhausted, err := incrementUsageBillingAPIKeyQuota(ctx, tx, cmd.APIKeyID, cmd.APIKeyQuotaCost)
+		exhausted, err := incrementUsageBillingAPIKeyQuota(ctx, tx, cmd.APIKeyID, cmd.APIKeyQuotaCost, cmd.RequiresSufficientBalance())
 		if err != nil {
 			return err
 		}
@@ -319,12 +328,13 @@ func decrementUsageBillingSubscription(ctx context.Context, tx *sql.Tx, subscrip
 
 // decrementUsageBillingAPIKeyQuota 回冲 API Key 配额占用（钳到 0），并把因额度
 // 耗尽被置为 exhausted 的 key 恢复 active（仅当回冲后确实低于额度）。
+// 若 Key 在异步任务期间已被软删除，退费金额已回补至用户余额池，不阻断退费事务。
 func decrementUsageBillingAPIKeyQuota(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE api_keys
 		SET quota_used = GREATEST(0, quota_used + $1),
 			status = CASE
-				WHEN quota > 0
+				WHEN (quota_enabled = TRUE OR quota > 0)
 					AND status = $3
 					AND GREATEST(0, quota_used + $1) < quota
 				THEN $4
@@ -341,6 +351,13 @@ func decrementUsageBillingAPIKeyQuota(ctx context.Context, tx *sql.Tx, apiKeyID 
 		return err
 	}
 	if affected > 0 {
+		return nil
+	}
+	exists, existsErr := apiKeyExistsIncludeDeletedForBilling(ctx, tx, apiKeyID)
+	if existsErr != nil {
+		return existsErr
+	}
+	if exists {
 		return nil
 	}
 	return service.ErrUserNotFound
@@ -365,6 +382,13 @@ func decrementUsageBillingAPIKeyRateLimit(ctx context.Context, tx *sql.Tx, apiKe
 		return err
 	}
 	if affected > 0 {
+		return nil
+	}
+	exists, existsErr := apiKeyExistsIncludeDeletedForBilling(ctx, tx, apiKeyID)
+	if existsErr != nil {
+		return existsErr
+	}
+	if exists {
 		return nil
 	}
 	return service.ErrUserNotFound
@@ -444,9 +468,97 @@ func deductUsageBillingBalance(ctx context.Context, tx *sql.Tx, userID int64, am
 	return newBalance, false, nil
 }
 
+func deductUsageBillingUnallocatedBalance(ctx context.Context, tx *sql.Tx, userID int64, amount float64, requireSufficientBalance bool) (float64, bool, error) {
+	var newBalance float64
+	err := tx.QueryRowContext(ctx, `
+		UPDATE users u
+		SET balance = u.balance - $1,
+			updated_at = NOW()
+		WHERE u.id = $2
+			AND u.deleted_at IS NULL
+			AND u.balance - COALESCE((
+				SELECT SUM(GREATEST(0, k.quota - k.quota_used))
+				FROM api_keys k
+				WHERE k.user_id = u.id
+					AND k.deleted_at IS NULL
+					AND (k.quota_enabled = TRUE OR k.quota > 0)
+			), 0) >= $1
+		RETURNING u.balance
+	`, amount, userID).Scan(&newBalance)
+	if err == nil {
+		return newBalance, true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	if requireSufficientBalance {
+		exists, err := userExistsForBilling(ctx, tx, userID)
+		if err != nil {
+			return 0, false, err
+		}
+		if !exists {
+			return 0, false, service.ErrUserNotFound
+		}
+		return 0, false, service.ErrInsufficientBalance
+	}
+
+	err = tx.QueryRowContext(ctx, `
+		UPDATE users
+		SET balance = balance - $1,
+			updated_at = NOW()
+		WHERE id = $2 AND deleted_at IS NULL
+		RETURNING balance
+	`, amount, userID).Scan(&newBalance)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, service.ErrUserNotFound
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return newBalance, false, nil
+}
+
 func reserveUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
 	if cmd.HoldAmount <= 0 {
 		return &service.BatchImageBalanceHoldResult{}, nil
+	}
+	if cmd.APIKeyID > 0 {
+		// 先锁 users 行再锁 api_keys 行，与配额分配事务保持一致的加锁顺序。
+		var userBalance float64
+		if err := tx.QueryRowContext(ctx, `SELECT balance FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, cmd.UserID).Scan(&userBalance); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, service.ErrUserNotFound
+			}
+			return nil, err
+		}
+		var quotaEnabled bool
+		var quota, quotaUsed float64
+		if err := tx.QueryRowContext(ctx, `SELECT quota_enabled, quota, quota_used FROM api_keys WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, cmd.APIKeyID).Scan(&quotaEnabled, &quota, &quotaUsed); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, service.ErrAPIKeyNotFound
+			}
+			return nil, err
+		}
+		if quotaEnabled || quota > 0 {
+			if service.QuantizeUsageBillingAmount(quotaUsed+cmd.HoldAmount) > service.QuantizeUsageBillingAmount(quota) {
+				return nil, service.ErrAPIKeyQuotaExhausted
+			}
+			if userBalance < cmd.HoldAmount {
+				return nil, service.ErrBatchImageInsufficientBalance
+			}
+		} else {
+			allocated, err := queryUserAllocatedQuota(ctx, tx, cmd.UserID)
+			if err != nil {
+				return nil, err
+			}
+			pool := service.QuantizeUsageBillingAmount(userBalance - allocated)
+			if pool < 0 {
+				pool = 0
+			}
+			if service.QuantizeUsageBillingAmount(cmd.HoldAmount) > pool {
+				return nil, service.ErrBatchImageInsufficientBalance
+			}
+		}
 	}
 	var balance, frozen float64
 	err := tx.QueryRowContext(ctx, `
@@ -585,13 +697,44 @@ func userExistsForBilling(ctx context.Context, tx *sql.Tx, userID int64) (bool, 
 	return true, nil
 }
 
-func incrementUsageBillingAPIKeyQuota(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64) (bool, error) {
-	var exhausted bool
+func apiKeyExistsActiveForBilling(ctx context.Context, tx *sql.Tx, apiKeyID int64) (bool, error) {
+	var exists int
 	err := tx.QueryRowContext(ctx, `
+		SELECT 1
+		FROM api_keys
+		WHERE id = $1 AND deleted_at IS NULL
+	`, apiKeyID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func apiKeyExistsIncludeDeletedForBilling(ctx context.Context, tx *sql.Tx, apiKeyID int64) (bool, error) {
+	var exists int
+	err := tx.QueryRowContext(ctx, `
+		SELECT 1
+		FROM api_keys
+		WHERE id = $1
+	`, apiKeyID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func incrementUsageBillingAPIKeyQuota(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64, requireSufficientQuota bool) (bool, error) {
+	query := `
 		UPDATE api_keys
 		SET quota_used = quota_used + $1,
 			status = CASE
-				WHEN quota > 0
+				WHEN (quota_enabled = TRUE OR quota > 0)
 					AND status = $3
 					AND quota_used < quota
 					AND quota_used + $1 >= quota
@@ -600,9 +743,39 @@ func incrementUsageBillingAPIKeyQuota(ctx context.Context, tx *sql.Tx, apiKeyID 
 			END,
 			updated_at = NOW()
 		WHERE id = $2 AND deleted_at IS NULL
-		RETURNING quota > 0 AND quota_used >= quota AND quota_used - $1 < quota
-	`, amount, apiKeyID, service.StatusAPIKeyActive, service.StatusAPIKeyQuotaExhausted).Scan(&exhausted)
+		RETURNING (quota_enabled = TRUE OR quota > 0) AND quota_used >= quota AND quota_used - $1 < quota
+	`
+	if requireSufficientQuota {
+		query = `
+			UPDATE api_keys
+			SET quota_used = quota_used + $1,
+				status = CASE
+					WHEN (quota_enabled = TRUE OR quota > 0)
+						AND status = $3
+						AND quota_used < quota
+						AND quota_used + $1 >= quota
+					THEN $4
+					ELSE status
+				END,
+				updated_at = NOW()
+			WHERE id = $2
+				AND deleted_at IS NULL
+				AND (NOT (quota_enabled = TRUE OR quota > 0) OR quota_used + $1 <= quota)
+			RETURNING (quota_enabled = TRUE OR quota > 0) AND quota_used >= quota AND quota_used - $1 < quota
+		`
+	}
+	var exhausted bool
+	err := tx.QueryRowContext(ctx, query, amount, apiKeyID, service.StatusAPIKeyActive, service.StatusAPIKeyQuotaExhausted).Scan(&exhausted)
 	if errors.Is(err, sql.ErrNoRows) {
+		if requireSufficientQuota {
+			exists, existsErr := apiKeyExistsActiveForBilling(ctx, tx, apiKeyID)
+			if existsErr != nil {
+				return false, existsErr
+			}
+			if exists {
+				return false, service.ErrAPIKeyQuotaExhausted
+			}
+		}
 		return false, service.ErrAPIKeyNotFound
 	}
 	if err != nil {

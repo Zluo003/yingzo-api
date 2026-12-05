@@ -1,6 +1,7 @@
 package service
 
 import (
+	"math"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -19,6 +20,7 @@ type User struct {
 	PasswordHash   string
 	Role           string
 	Balance        float64
+	AllocatedQuota float64 // Sum of remaining dedicated quota across active quota-enabled API keys (computed, not persisted on users)
 	FrozenBalance  float64
 	Concurrency    int
 	Status         string
@@ -78,6 +80,15 @@ func (u *User) IsAdmin() bool {
 
 func (u *User) IsActive() bool {
 	return u.Status == StatusActive
+}
+
+// UnallocatedBalance returns the shared user balance pool available to non-quota
+// API keys and new quota allocations (total balance minus active key remaining quotas).
+func (u *User) UnallocatedBalance() float64 {
+	if u == nil {
+		return 0
+	}
+	return QuantizeUsageBillingAmount(math.Max(0, u.Balance-u.AllocatedQuota))
 }
 
 // CanBindGroup checks whether a user can bind to a given group.

@@ -199,8 +199,8 @@
 
 /* Usage records keep refund and error actions visible at every viewport size. */
 .usage-table-scroll{overflow-x:auto}
-.usage-table{min-width:750px}
-.usage-table .usage-head,.usage-table .usage-row{grid-template-columns:minmax(155px,1.3fr) minmax(42px,.45fr) minmax(160px,1.5fr) minmax(65px,.65fr) minmax(90px,.8fr) 52px;gap:16px;align-items:center}
+.usage-table{min-width:880px}
+.usage-table .usage-head,.usage-table .usage-row{grid-template-columns:minmax(150px,1.25fr) minmax(110px,.95fr) minmax(42px,.42fr) minmax(150px,1.35fr) minmax(65px,.6fr) minmax(90px,.78fr) 52px;gap:14px;align-items:center}
 .usage-table .usage-head>span,.usage-table .usage-row>span{display:block;min-width:0}
 .usage-model{overflow-wrap:anywhere}
 .usage-refund{display:inline-block!important;color:#496c4f;background:#e5ebe1;padding:4px 9px;border-radius:6px;font-size:13px;white-space:nowrap}
@@ -251,3 +251,63 @@
 .usage-stats>div{min-width:0}
 .usage-stats strong{overflow-wrap:anywhere}
 @media(max-width:600px){.usage-stats{grid-template-columns:1fr}.usage-stats>div{display:flex;align-items:center;justify-content:space-between;gap:16px}.usage-stats strong{font-size:30px;min-width:0}}
+
+/* API Key quota allocation management & balance pool subnotes */
+.balance-subnote{display:block;font-size:12px;line-height:1.45;color:var(--muted);margin-top:6px}
+.balance-card .balance-subnote{margin:-14px 0 14px}
+.key-balance-stats>div{min-width:0}
+.key-balance-stats strong{overflow-wrap:anywhere;font-size:32px;margin-top:10px}
+.stat-hint{display:block;font-size:12px;color:var(--muted);margin-top:8px}
+.key-page-error{margin-bottom:14px}
+.key-table-panel{padding:20px 24px}
+.key-table-scroll{overflow-x:auto}
+.key-table{min-width:860px}
+.key-table .key-head,.key-table .key-row{grid-template-columns:minmax(115px,1fr) minmax(165px,1.25fr) minmax(195px,1.45fr) minmax(88px,.7fr) minmax(92px,.72fr) minmax(185px,1.2fr);gap:14px;align-items:center}
+.key-table .key-head>span,.key-table .key-row>span{display:block;min-width:0}
+.key-table .key-row>.key-value{display:flex;align-items:center;gap:8px;min-width:0}
+.key-table .key-row>.key-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.key-name-cell{font-weight:500;color:var(--ink);overflow-wrap:anywhere}
+.key-masked{font-size:12px;color:#655950;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.key-quota-cell{display:flex!important;flex-direction:column;gap:6px}
+.key-quota-line{display:flex;flex-direction:column;gap:2px}
+.key-quota-line strong{font-size:13px;font-weight:600;color:var(--ink)}
+.key-quota-meta{font-size:11px;color:var(--muted)}
+.quota-bar{height:6px;border-radius:99px;background:#e6dcd1;overflow:hidden}
+.quota-bar i{display:block;height:100%;border-radius:99px;background:#496c4f;transition:width .2s ease}
+.quota-bar i.exhausted{background:#8f3f34}
+.quota-pool-badge{display:inline-block;font-size:12px;color:#6f6259;background:#ede4da;padding:4px 10px;border-radius:99px;width:fit-content}
+.status-active{color:#496c4f}
+.status-exhausted{color:#a15c26}
+.status-disabled{color:var(--muted)}
+.key-foot{margin-top:16px}
+.key-modal-card{max-height:88dvh;overflow-y:auto}
+.key-modal-card select{border:1px solid #cfc1b4;background:#fffaf5;border-radius:10px;padding:12px 14px;outline:none;font:inherit;color:var(--ink)}
+.key-modal-card .error{margin-top:14px;font-size:13px}
+.toggle-row{flex-direction:row!important;align-items:flex-start;gap:12px!important;background:#f4ede5;border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;margin-top:18px!important}
+.toggle-row input[type="checkbox"]{width:18px;height:18px;margin:2px 0 0;accent-color:var(--ink);flex:none}
+.toggle-row strong{display:block;color:var(--ink);font-size:14px;font-weight:600}
+.toggle-row small{display:block;font-size:12px;margin-top:2px}
+.quota-editor-box{margin-top:12px;padding:14px;border-radius:12px;background:#f7f1ea;border:1px dashed #cfc1b4}
+.quota-editor-box label{margin-top:0!important}
+.quota-presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.quota-presets button{border:1px solid var(--line);background:var(--paper);padding:6px 12px;border-radius:999px;font-size:12px;color:var(--ink)}
+.quota-presets button.selected{background:var(--ink);color:#fff;border-color:var(--ink)}
+.quota-presets button:disabled{opacity:.4;cursor:not-allowed}
+.quota-hint{font-size:12px;color:var(--muted);margin:10px 0 0}
+.quota-notice{margin-top:14px;padding:11px 14px;border-radius:10px;background:#edf2ea;border:1px solid #c5d4be;color:#39573e;font-size:13px;line-height:1.5}
+.quota-current-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+.quota-current-grid>div{background:#f2eae1;border-radius:10px;padding:12px 14px}
+.quota-current-grid small{display:block;font-size:11px;color:var(--muted)}
+.quota-current-grid strong{display:block;font:20px 'Playfair Display';color:var(--ink);margin-top:4px}
+.mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#ebe2d8;padding:4px;border-radius:999px;margin-top:8px}
+.mode-switch button{padding:9px 12px;border-radius:999px;font-size:13px;color:#655950;font-weight:500}
+.mode-switch button.active{background:var(--ink);color:#fff}
+.quota-preview-box{margin-top:16px;padding:12px 14px;border-radius:12px;background:#f4ede5;border:1px solid var(--line);display:flex;flex-direction:column;gap:8px;font-size:13px}
+.quota-preview-box>div{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.quota-preview-box span{color:var(--muted)}
+.quota-preview-box strong{color:var(--ink);font-weight:600}
+.usage-key-cell{display:flex!important;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.usage-key-name{overflow-wrap:anywhere;color:var(--ink)}
+.usage-key-deleted{font-size:11px;color:var(--muted);background:#ebe3da;padding:1px 6px;border-radius:99px;white-space:nowrap}
+@media(max-width:900px){.key-table .key-head span:nth-child(2),.key-table .key-row span:nth-child(2),.key-table .key-head span:nth-child(5),.key-table .key-row span:nth-child(5){display:block}.key-table .key-row>.key-value{display:flex}.usage-table .usage-head span:nth-child(2),.usage-table .usage-row span:nth-child(2),.usage-table .usage-head span:nth-child(5),.usage-table .usage-row span:nth-child(5){display:block}.usage-table .usage-row>.usage-key-cell{display:flex}}
+@media(max-width:600px){.key-balance-stats{grid-template-columns:1fr}.key-balance-stats strong{font-size:28px}.quota-current-grid{grid-template-columns:1fr}}

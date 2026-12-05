@@ -348,13 +348,13 @@ func (s *BillingCacheService) GetUserBalance(ctx context.Context, userID int64) 
 	return balance, nil
 }
 
-// getUserBalanceFromDB 从数据库获取用户余额
+// getUserBalanceFromDB 从数据库获取用户公共可用余额池（总余额减去活跃配额 Key 剩余额度）
 func (s *BillingCacheService) getUserBalanceFromDB(ctx context.Context, userID int64) (float64, error) {
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return 0, fmt.Errorf("get user balance: %w", err)
 	}
-	return user.Balance, nil
+	return user.UnallocatedBalance(), nil
 }
 
 // setBalanceCache 设置余额缓存
@@ -759,6 +759,11 @@ func (s *BillingCacheService) CheckBillingEligibility(ctx context.Context, user 
 	if isSubscriptionMode {
 		if err := s.checkSubscriptionEligibility(ctx, user.ID, group, subscription); err != nil {
 			return err
+		}
+	} else if apiKey != nil && apiKey.HasQuotaLimit() {
+		// 启用专属配额的 Key 使用各自已分配额度，允许公共余额池为 0 时继续消费。
+		if apiKey.IsQuotaExhausted() {
+			return ErrAPIKeyQuotaExhausted
 		}
 	} else {
 		if err := s.checkBalanceEligibility(ctx, user.ID); err != nil {

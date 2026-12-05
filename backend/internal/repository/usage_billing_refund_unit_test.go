@@ -19,7 +19,7 @@ import (
 const (
 	creditBalanceSQL            = `(?s)UPDATE users\s+SET balance = balance \+ \$1,\s+updated_at = NOW\(\)\s+WHERE id = \$2 AND deleted_at IS NULL\s+RETURNING balance`
 	decrementSubscriptionSQL    = `(?s)UPDATE user_subscriptions us\s+SET\s+daily_usage_usd = GREATEST\(0, us\.daily_usage_usd \+ \$1\),\s+weekly_usage_usd = GREATEST\(0, us\.weekly_usage_usd \+ \$1\),\s+monthly_usage_usd = GREATEST\(0, us\.monthly_usage_usd \+ \$1\),\s+updated_at = NOW\(\)`
-	decrementAPIKeyQuotaSQL     = `(?s)UPDATE api_keys\s+SET quota_used = GREATEST\(0, quota_used \+ \$1\),\s+status = CASE\s+WHEN quota > 0\s+AND status = \$3\s+AND GREATEST\(0, quota_used \+ \$1\) < quota\s+THEN \$4\s+ELSE status\s+END,\s+updated_at = NOW\(\)`
+	decrementAPIKeyQuotaSQL     = `(?s)UPDATE api_keys\s+SET quota_used = GREATEST\(0, quota_used \+ \$1\),\s+status = CASE\s+WHEN \(quota_enabled = TRUE OR quota > 0\)\s+AND status = \$3\s+AND GREATEST\(0, quota_used \+ \$1\) < quota\s+THEN \$4\s+ELSE status\s+END,\s+updated_at = NOW\(\)`
 	decrementAPIKeyRateLimitSQL = `(?s)UPDATE api_keys SET\s+usage_5h = GREATEST\(0, usage_5h \+ \$1\),\s+usage_1d = GREATEST\(0, usage_1d \+ \$1\),\s+usage_7d = GREATEST\(0, usage_7d \+ \$1\),\s+updated_at = NOW\(\)`
 	decrementAccountQuotaSQL    = `(?s)UPDATE accounts SET extra = \(\s+COALESCE\(extra, '\{\}'::jsonb\)\s+\|\| jsonb_build_object\('quota_used', GREATEST\(0, COALESCE\(\(extra->>'quota_used'\)::numeric, 0\) \+ \$1\)\)`
 )

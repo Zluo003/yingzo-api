@@ -37,6 +37,8 @@ const (
 	FieldIPWhitelist = "ip_whitelist"
 	// FieldIPBlacklist holds the string denoting the ip_blacklist field in the database.
 	FieldIPBlacklist = "ip_blacklist"
+	// FieldQuotaEnabled holds the string denoting the quota_enabled field in the database.
+	FieldQuotaEnabled = "quota_enabled"
 	// FieldQuota holds the string denoting the quota field in the database.
 	FieldQuota = "quota"
 	// FieldQuotaUsed holds the string denoting the quota_used field in the database.
@@ -115,6 +117,7 @@ var Columns = []string{
 	FieldLastUsedAt,
 	FieldIPWhitelist,
 	FieldIPBlacklist,
+	FieldQuotaEnabled,
 	FieldQuota,
 	FieldQuotaUsed,
 	FieldExpiresAt,
@@ -161,6 +164,8 @@ var (
 	DefaultStatus string
 	// StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	StatusValidator func(string) error
+	// DefaultQuotaEnabled holds the default value on creation for the "quota_enabled" field.
+	DefaultQuotaEnabled bool
 	// DefaultQuota holds the default value on creation for the "quota" field.
 	DefaultQuota float64
 	// DefaultQuotaUsed holds the default value on creation for the "quota_used" field.
@@ -230,6 +235,11 @@ func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 // ByLastUsedAt orders the results by the last_used_at field.
 func ByLastUsedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldLastUsedAt, opts...).ToFunc()
+}
+
+// ByQuotaEnabled orders the results by the quota_enabled field.
+func ByQuotaEnabled(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldQuotaEnabled, opts...).ToFunc()
 }
 
 // ByQuota orders the results by the quota field.

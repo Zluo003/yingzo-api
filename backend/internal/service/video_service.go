@@ -262,7 +262,7 @@ func (s *VideoService) createTask(ctx context.Context, input *VideoCreateInput) 
 	inboundEndpoint := normalizedVideoEndpoint(input.InboundEndpoint)
 	if err := s.billCreatedTask(ctx, task, input.APIKey, input.Subscription, account, input.RequestPayloadHash, input.UserAgent, input.IPAddress, inboundEndpoint, upstreamEndpoint); err != nil {
 		// A rejected precharge must not leave an unstarted task queued forever.
-		if errors.Is(err, ErrInsufficientBalance) || errors.Is(err, ErrBillingServiceUnavailable) {
+		if errors.Is(err, ErrInsufficientBalance) || errors.Is(err, ErrAPIKeyQuotaExhausted) || errors.Is(err, ErrBillingServiceUnavailable) {
 			failureCtx, cancel := detachedBillingContext(ctx)
 			defer cancel()
 			now := time.Now().UTC()
@@ -1900,7 +1900,7 @@ func validateVideoEstimatedCost(apiKey *APIKey, subscription *UserSubscription, 
 	if actualCost <= 0 || apiKey == nil || apiKey.User == nil || apiKey.Group == nil {
 		return nil
 	}
-	if apiKey.Quota > 0 && apiKey.QuotaUsed+actualCost > apiKey.Quota {
+	if apiKey.HasQuotaLimit() && apiKey.QuotaUsed+actualCost > apiKey.Quota {
 		return infraerrors.TooManyRequests("API_KEY_QUOTA_EXHAUSTED", "API key quota is exhausted")
 	}
 	if apiKey.HasRateLimits() {
@@ -1924,7 +1924,11 @@ func validateVideoEstimatedCost(apiKey *APIKey, subscription *UserSubscription, 
 		}
 		return nil
 	}
-	if apiKey.User.Balance < actualCost {
+	effectiveBalance := apiKey.User.UnallocatedBalance()
+	if apiKey.HasQuotaLimit() {
+		effectiveBalance = apiKey.User.Balance
+	}
+	if effectiveBalance < actualCost {
 		return infraerrors.Forbidden("INSUFFICIENT_BALANCE", "Insufficient account balance")
 	}
 	return nil

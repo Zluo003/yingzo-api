@@ -84,20 +84,37 @@ func (r *durableMusicLedger) Accept(ctx context.Context, t *service.DurableMusic
 	if cmd.BalanceCost > 0 && cmd.BalanceCost > balance {
 		return nil, false, service.ErrInsufficientBalance
 	}
+	var quotaEnabled bool
 	var quota, used float64
 	var rateAllowed bool
-	if err := tx.QueryRowContext(ctx, `SELECT quota,quota_used,
+	if err := tx.QueryRowContext(ctx, `SELECT quota_enabled,quota,quota_used,
  (rate_limit_5h<=0 OR (CASE WHEN window_5h_start+INTERVAL '5 hours'<=NOW() THEN 0 ELSE usage_5h END)+$2<=rate_limit_5h) AND
  (rate_limit_1d<=0 OR (CASE WHEN window_1d_start+INTERVAL '24 hours'<=NOW() THEN 0 ELSE usage_1d END)+$2<=rate_limit_1d) AND
  (rate_limit_7d<=0 OR (CASE WHEN window_7d_start+INTERVAL '7 days'<=NOW() THEN 0 ELSE usage_7d END)+$2<=rate_limit_7d)
- FROM api_keys WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, t.APIKeyID, cmd.APIKeyRateLimitCost).Scan(&quota, &used, &rateAllowed); err != nil {
+ FROM api_keys WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, t.APIKeyID, cmd.APIKeyRateLimitCost).Scan(&quotaEnabled, &quota, &used, &rateAllowed); err != nil {
 		return nil, false, err
 	}
+	hasQuota := quotaEnabled || quota > 0
+	cmd.APIKeyHasQuota = hasQuota
 	if cmd.APIKeyRateLimitCost > 0 && !rateAllowed {
 		return nil, false, infraerrors.New(429, "music_rate_quota_exceeded", "API key rate quota is insufficient for music precharge")
 	}
-	if cmd.APIKeyQuotaCost > 0 && quota > 0 && used+cmd.APIKeyQuotaCost > quota {
-		return nil, false, infraerrors.New(403, "music_key_quota_exceeded", "API key quota is insufficient for music precharge")
+	if hasQuota {
+		if cmd.APIKeyQuotaCost > 0 && used+cmd.APIKeyQuotaCost > quota {
+			return nil, false, infraerrors.New(403, "music_key_quota_exceeded", "API key quota is insufficient for music precharge")
+		}
+	} else if cmd.BalanceCost > 0 {
+		allocated, allocErr := queryUserAllocatedQuota(ctx, tx, t.UserID)
+		if allocErr != nil {
+			return nil, false, allocErr
+		}
+		pool := service.QuantizeUsageBillingAmount(balance - allocated)
+		if pool < 0 {
+			pool = 0
+		}
+		if service.QuantizeUsageBillingAmount(cmd.BalanceCost) > pool {
+			return nil, false, service.ErrInsufficientBalance
+		}
 	}
 	if cmd.SubscriptionID != nil && cmd.SubscriptionCost > 0 {
 		var allowed bool

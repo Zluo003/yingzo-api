@@ -40,6 +40,7 @@ type UsageBillingCommand struct {
 	BalanceCost         float64
 	SubscriptionCost    float64
 	APIKeyQuotaCost     float64
+	APIKeyHasQuota      bool // true when charged against a dedicated API key quota (not part of fingerprint for in-flight compatibility)
 	APIKeyRateLimitCost float64
 	AccountQuotaCost    float64
 	// Prepaid media must reject an unaffordable debit inside the billing transaction.

@@ -396,12 +396,17 @@ func (r *usageLogRepository) loadAPIKeys(ctx context.Context, ids []int64) (map[
 	if len(ids) == 0 {
 		return out, nil
 	}
-	models, err := r.client.APIKey.Query().Where(dbapikey.IDIn(ids...)).All(ctx)
+	// 穿透软删除以保留历史使用记录的 Key 名称展示；已删除 Key 必须清空 tombstone 凭据字符串。
+	models, err := r.client.APIKey.Query().Where(dbapikey.IDIn(ids...)).All(mixins.SkipSoftDelete(ctx))
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range models {
-		out[m.ID] = apiKeyEntityToService(m)
+		item := apiKeyEntityToService(m)
+		if m.DeletedAt != nil {
+			item.Key = ""
+		}
+		out[m.ID] = item
 	}
 	return out, nil
 }

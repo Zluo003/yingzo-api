@@ -140,6 +140,20 @@ func (_c *APIKeyCreate) SetIPBlacklist(v []string) *APIKeyCreate {
 	return _c
 }
 
+// SetQuotaEnabled sets the "quota_enabled" field.
+func (_c *APIKeyCreate) SetQuotaEnabled(v bool) *APIKeyCreate {
+	_c.mutation.SetQuotaEnabled(v)
+	return _c
+}
+
+// SetNillableQuotaEnabled sets the "quota_enabled" field if the given value is not nil.
+func (_c *APIKeyCreate) SetNillableQuotaEnabled(v *bool) *APIKeyCreate {
+	if v != nil {
+		_c.SetQuotaEnabled(*v)
+	}
+	return _c
+}
+
 // SetQuota sets the "quota" field.
 func (_c *APIKeyCreate) SetQuota(v float64) *APIKeyCreate {
 	_c.mutation.SetQuota(v)
@@ -403,6 +417,10 @@ func (_c *APIKeyCreate) defaults() error {
 		v := apikey.DefaultStatus
 		_c.mutation.SetStatus(v)
 	}
+	if _, ok := _c.mutation.QuotaEnabled(); !ok {
+		v := apikey.DefaultQuotaEnabled
+		_c.mutation.SetQuotaEnabled(v)
+	}
 	if _, ok := _c.mutation.Quota(); !ok {
 		v := apikey.DefaultQuota
 		_c.mutation.SetQuota(v)
@@ -472,6 +490,9 @@ func (_c *APIKeyCreate) check() error {
 		if err := apikey.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "APIKey.status": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.QuotaEnabled(); !ok {
+		return &ValidationError{Name: "quota_enabled", err: errors.New(`ent: missing required field "APIKey.quota_enabled"`)}
 	}
 	if _, ok := _c.mutation.Quota(); !ok {
 		return &ValidationError{Name: "quota", err: errors.New(`ent: missing required field "APIKey.quota"`)}
@@ -562,6 +583,10 @@ func (_c *APIKeyCreate) createSpec() (*APIKey, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.IPBlacklist(); ok {
 		_spec.SetField(apikey.FieldIPBlacklist, field.TypeJSON, value)
 		_node.IPBlacklist = value
+	}
+	if value, ok := _c.mutation.QuotaEnabled(); ok {
+		_spec.SetField(apikey.FieldQuotaEnabled, field.TypeBool, value)
+		_node.QuotaEnabled = value
 	}
 	if value, ok := _c.mutation.Quota(); ok {
 		_spec.SetField(apikey.FieldQuota, field.TypeFloat64, value)
@@ -876,6 +901,18 @@ func (u *APIKeyUpsert) UpdateIPBlacklist() *APIKeyUpsert {
 // ClearIPBlacklist clears the value of the "ip_blacklist" field.
 func (u *APIKeyUpsert) ClearIPBlacklist() *APIKeyUpsert {
 	u.SetNull(apikey.FieldIPBlacklist)
+	return u
+}
+
+// SetQuotaEnabled sets the "quota_enabled" field.
+func (u *APIKeyUpsert) SetQuotaEnabled(v bool) *APIKeyUpsert {
+	u.Set(apikey.FieldQuotaEnabled, v)
+	return u
+}
+
+// UpdateQuotaEnabled sets the "quota_enabled" field to the value that was provided on create.
+func (u *APIKeyUpsert) UpdateQuotaEnabled() *APIKeyUpsert {
+	u.SetExcluded(apikey.FieldQuotaEnabled)
 	return u
 }
 
@@ -1312,6 +1349,20 @@ func (u *APIKeyUpsertOne) UpdateIPBlacklist() *APIKeyUpsertOne {
 func (u *APIKeyUpsertOne) ClearIPBlacklist() *APIKeyUpsertOne {
 	return u.Update(func(s *APIKeyUpsert) {
 		s.ClearIPBlacklist()
+	})
+}
+
+// SetQuotaEnabled sets the "quota_enabled" field.
+func (u *APIKeyUpsertOne) SetQuotaEnabled(v bool) *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetQuotaEnabled(v)
+	})
+}
+
+// UpdateQuotaEnabled sets the "quota_enabled" field to the value that was provided on create.
+func (u *APIKeyUpsertOne) UpdateQuotaEnabled() *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateQuotaEnabled()
 	})
 }
 
@@ -1950,6 +2001,20 @@ func (u *APIKeyUpsertBulk) UpdateIPBlacklist() *APIKeyUpsertBulk {
 func (u *APIKeyUpsertBulk) ClearIPBlacklist() *APIKeyUpsertBulk {
 	return u.Update(func(s *APIKeyUpsert) {
 		s.ClearIPBlacklist()
+	})
+}
+
+// SetQuotaEnabled sets the "quota_enabled" field.
+func (u *APIKeyUpsertBulk) SetQuotaEnabled(v bool) *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetQuotaEnabled(v)
+	})
+}
+
+// UpdateQuotaEnabled sets the "quota_enabled" field to the value that was provided on create.
+func (u *APIKeyUpsertBulk) UpdateQuotaEnabled() *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateQuotaEnabled()
 	})
 }
 

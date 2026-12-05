@@ -59,6 +59,9 @@ func (APIKey) Fields() []ent.Field {
 			Comment("Blocked IPs/CIDRs"),
 
 		// ========== Quota fields ==========
+		field.Bool("quota_enabled").
+			Default(false).
+			Comment("Whether dedicated allocated quota is enabled for this API key"),
 		// Quota limit in USD (0 = unlimited)
 		field.Float("quota").
 			SchemaType(map[string]string{dialect.Postgres: "decimal(20,8)"}).

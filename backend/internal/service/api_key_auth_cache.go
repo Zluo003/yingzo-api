@@ -16,8 +16,9 @@ type APIKeyAuthSnapshot struct {
 	Group       *APIKeyAuthGroupSnapshot `json:"group,omitempty"`
 
 	// Quota fields for API Key independent quota feature
-	Quota     float64 `json:"quota"`      // Quota limit in USD (0 = unlimited)
-	QuotaUsed float64 `json:"quota_used"` // Used quota amount
+	QuotaEnabled bool    `json:"quota_enabled"` // Whether dedicated allocated quota is enabled
+	Quota        float64 `json:"quota"`         // Quota limit in USD (0 = unlimited when QuotaEnabled is false)
+	QuotaUsed    float64 `json:"quota_used"`    // Used quota amount
 
 	// Expiration field for API Key expiration feature
 	ExpiresAt *time.Time `json:"expires_at,omitempty"` // Expiration time (nil = never expires)
@@ -30,12 +31,13 @@ type APIKeyAuthSnapshot struct {
 
 // APIKeyAuthUserSnapshot 用户快照
 type APIKeyAuthUserSnapshot struct {
-	ID            int64   `json:"id"`
-	Status        string  `json:"status"`
-	Role          string  `json:"role"`
-	Balance       float64 `json:"balance"`
-	Concurrency   int     `json:"concurrency"`
-	AllowedGroups []int64 `json:"allowed_groups,omitempty"`
+	ID             int64   `json:"id"`
+	Status         string  `json:"status"`
+	Role           string  `json:"role"`
+	Balance        float64 `json:"balance"`
+	AllocatedQuota float64 `json:"allocated_quota"`
+	Concurrency    int     `json:"concurrency"`
+	AllowedGroups  []int64 `json:"allowed_groups,omitempty"`
 
 	// Balance notification fields (required for CheckBalanceAfterDeduction)
 	Email                      string             `json:"email"`

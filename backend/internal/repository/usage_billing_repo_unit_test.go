@@ -282,3 +282,79 @@ func TestReleaseUsageBillingBatchImageBalance_SkipsWhenHoldNeverReserved(t *test
 	require.NoError(t, tx.Commit())
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestApplyUsageBillingEffects_NonQuotaKeyGuardsUnallocatedPool(t *testing.T) {
+	ctx := context.Background()
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	unallocatedDeductSQL := `(?s)UPDATE users u\s+SET balance = u\.balance - \$1,\s+updated_at = NOW\(\)\s+WHERE u\.id = \$2\s+AND u\.deleted_at IS NULL\s+AND u\.balance - COALESCE\(\(\s+SELECT SUM\(GREATEST\(0, k\.quota - k\.quota_used\)\)\s+FROM api_keys k`
+
+	mock.ExpectBegin()
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	mock.ExpectQuery(unallocatedDeductSQL).
+		WithArgs(10.0, int64(42)).
+		WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(userExistsForBillingSQL).
+		WithArgs(int64(42)).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(1))
+	mock.ExpectRollback()
+
+	err = (&usageBillingRepository{}).applyUsageBillingEffects(ctx, tx, &service.UsageBillingCommand{
+		UserID:                   42,
+		APIKeyID:                 7,
+		APIKeyHasQuota:           false,
+		BalanceCost:              10,
+		RequireSufficientBalance: true,
+	}, &service.UsageBillingApplyResult{})
+	require.ErrorIs(t, err, service.ErrInsufficientBalance)
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestIncrementUsageBillingAPIKeyQuota_RejectsInsufficientWhenStrict(t *testing.T) {
+	ctx := context.Background()
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	mock.ExpectBegin()
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	mock.ExpectQuery(`(?s)UPDATE api_keys\s+SET quota_used = quota_used \+ \$1.*AND \(NOT \(quota_enabled = TRUE OR quota > 0\) OR quota_used \+ \$1 <= quota\)`).
+		WithArgs(50.0, int64(9), service.StatusAPIKeyActive, service.StatusAPIKeyQuotaExhausted).
+		WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(`(?s)SELECT 1\s+FROM api_keys\s+WHERE id = \$1 AND deleted_at IS NULL`).
+		WithArgs(int64(9)).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(1))
+	mock.ExpectRollback()
+
+	_, err = incrementUsageBillingAPIKeyQuota(ctx, tx, 9, 50.0, true)
+	require.ErrorIs(t, err, service.ErrAPIKeyQuotaExhausted)
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestDecrementUsageBillingAPIKeyQuota_AllowsSoftDeletedKeyRefund(t *testing.T) {
+	ctx := context.Background()
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	mock.ExpectBegin()
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	mock.ExpectExec(`(?s)UPDATE api_keys\s+SET quota_used = GREATEST\(0, quota_used \+ \$1\)`).
+		WithArgs(-4.0, int64(10), service.StatusAPIKeyQuotaExhausted, service.StatusAPIKeyActive).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(`(?s)SELECT 1\s+FROM api_keys\s+WHERE id = \$1`).
+		WithArgs(int64(10)).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(1))
+	mock.ExpectCommit()
+
+	require.NoError(t, decrementUsageBillingAPIKeyQuota(ctx, tx, 10, -4.0))
+	require.NoError(t, tx.Commit())
+	require.NoError(t, mock.ExpectationsWereMet())
+}

@@ -3,7 +3,8 @@ export const EMPTY_USAGE_FILTERS = {
   startDate: '',
   endDate: '',
   model: '',
-  type: ''
+  type: '',
+  apiKeyId: ''
 };
 export function defaultUsageFilters(now = new Date()) {
   const yearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -18,8 +19,9 @@ export function usageFilterQuery(filters, timezone = Intl.DateTimeFormat().resol
   for (const [key, value] of Object.entries({
     start_date: filters.startDate,
     end_date: filters.endDate,
-    model: filters.model.trim(),
+    model: (filters.model || '').trim(),
     usage_type: filters.type,
+    api_key_id: filters.apiKeyId ? String(filters.apiKeyId).trim() : '',
     timezone
   })) {
     if (value) query.set(key, value);

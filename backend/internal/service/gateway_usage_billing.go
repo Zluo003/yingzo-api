@@ -119,7 +119,7 @@ func QuotaPlatform(ctx context.Context, apiKey *APIKey) string {
 }
 
 func (p *postUsageBillingParams) shouldDeductAPIKeyQuota() bool {
-	return p.Cost.ActualCost > 0 && p.APIKey.Quota > 0 && p.APIKeyService != nil
+	return p.Cost.ActualCost > 0 && p.APIKey.HasQuotaLimit() && p.APIKeyService != nil
 }
 
 func (p *postUsageBillingParams) shouldUpdateRateLimits() bool {
@@ -283,6 +283,7 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 	cmd := &UsageBillingCommand{
 		RequestID:                requestID,
 		APIKeyID:                 p.APIKey.ID,
+		APIKeyHasQuota:           p.APIKey.HasQuotaLimit(),
 		UserID:                   p.User.ID,
 		AccountID:                p.Account.ID,
 		AccountType:              p.Account.Type,
@@ -346,7 +347,7 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 	// 与限额的回冲字段。缺失它，失败退费只回补余额，API Key 配额、速率限额与
 	// 账号配额会留下永久占用（预扣了却没释放）。守卫与扣费侧镜像。
 	if p.Cost.ActualCost < 0 {
-		if p.APIKey.Quota > 0 && p.APIKeyService != nil {
+		if p.APIKey.HasQuotaLimit() && p.APIKeyService != nil {
 			cmd.APIKeyQuotaCost = p.Cost.ActualCost
 		}
 		if p.APIKey.HasRateLimits() {
@@ -465,11 +466,31 @@ func syncBalanceCacheAfterDeduction(ctx context.Context, p *postUsageBillingPara
 	if p == nil || p.Cost == nil || p.User == nil || deps == nil || deps.billingCacheService == nil {
 		return
 	}
-	if result != nil && result.NewBalance != nil && deps.billingCacheService.balanceBelowEligibilityThreshold(*result.NewBalance) {
+	if p.APIKey != nil && p.APIKey.HasQuotaLimit() {
+		// 启用专属配额的 Key 常规扣费不改变公共余额池（total balance 与 key 剩余额度等额减少）；
+		// 仅在配额耗尽（可能存在流式轻微超支穿透）、发生透支或总余额跌破阈值时失效缓存。
+		shouldInvalidate := result != nil && (result.APIKeyQuotaExhausted ||
+			result.BalanceOverdrafted ||
+			(result.NewBalance != nil && deps.billingCacheService.balanceBelowEligibilityThreshold(*result.NewBalance)))
+		if shouldInvalidate {
+			if err := deps.billingCacheService.InvalidateUserBalance(ctx, p.User.ID); err != nil {
+				slog.Warn("invalidate balance cache after quota deduction failed",
+					"user_id", p.User.ID,
+					"error", err,
+				)
+			}
+		}
+		return
+	}
+	if result != nil && (result.BalanceOverdrafted || (result.NewBalance != nil && deps.billingCacheService.balanceBelowEligibilityThreshold(*result.NewBalance))) {
+		var newBalance float64
+		if result.NewBalance != nil {
+			newBalance = *result.NewBalance
+		}
 		if err := deps.billingCacheService.InvalidateUserBalance(ctx, p.User.ID); err != nil {
 			slog.Warn("invalidate balance cache after exhausted deduction failed",
 				"user_id", p.User.ID,
-				"new_balance", *result.NewBalance,
+				"new_balance", newBalance,
 				"balance_overdrafted", result.BalanceOverdrafted,
 				"error", err,
 			)

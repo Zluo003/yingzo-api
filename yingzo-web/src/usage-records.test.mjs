@@ -4,16 +4,16 @@ import { availableTaskOutputs, usageType, isRefund, refundError, EMPTY_USAGE_FIL
 
 test('charts and history share the same filters and default to the current month', () => {
   const filters = defaultUsageFilters(new Date(2026, 9, 4, 12))
-  assert.deepEqual(filters, { startDate: '2026-10-01', endDate: '2026-10-04', model: '', type: '' })
+  assert.deepEqual(filters, { startDate: '2026-10-01', endDate: '2026-10-04', model: '', type: '', apiKeyId: '' })
   const history = new URLSearchParams(usageRecordsQuery({ page: 2, pageSize: 20, filters }, 'Asia/Shanghai'))
   history.delete('page')
   history.delete('page_size')
   assert.equal(history.toString(), usageFilterQuery(filters, 'Asia/Shanghai'))
 })
 
-test('usage filters preserve date boundaries, media type, model names and pagination', () => {
-  const query = new URLSearchParams(usageRecordsQuery({ page: 3, pageSize: 50, filters: { startDate: '2026-10-01', endDate: '2026-10-03', model: '  vendor/model + preview  ', type: 'image' } }, 'Asia/Shanghai'))
-  assert.deepEqual(Object.fromEntries(query), { page: '3', page_size: '50', start_date: '2026-10-01', end_date: '2026-10-03', model: 'vendor/model + preview', usage_type: 'image', timezone: 'Asia/Shanghai' })
+test('usage filters preserve date boundaries, media type, model names, api key and pagination', () => {
+  const query = new URLSearchParams(usageRecordsQuery({ page: 3, pageSize: 50, filters: { startDate: '2026-10-01', endDate: '2026-10-03', model: '  vendor/model + preview  ', type: 'image', apiKeyId: '42' } }, 'Asia/Shanghai'))
+  assert.deepEqual(Object.fromEntries(query), { page: '3', page_size: '50', start_date: '2026-10-01', end_date: '2026-10-03', model: 'vendor/model + preview', usage_type: 'image', api_key_id: '42', timezone: 'Asia/Shanghai' })
   assert.deepEqual(Object.fromEntries(new URLSearchParams(usageRecordsQuery({ page: 1, pageSize: 20, filters: EMPTY_USAGE_FILTERS }, 'Asia/Shanghai'))), { page: '1', page_size: '20', timezone: 'Asia/Shanghai' })
 })
 

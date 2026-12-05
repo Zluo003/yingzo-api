@@ -100,6 +100,11 @@ func LastUsedAt(v time.Time) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldLastUsedAt, v))
 }
 
+// QuotaEnabled applies equality check predicate on the "quota_enabled" field. It's identical to QuotaEnabledEQ.
+func QuotaEnabled(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldQuotaEnabled, v))
+}
+
 // Quota applies equality check predicate on the "quota" field. It's identical to QuotaEQ.
 func Quota(v float64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldQuota, v))
@@ -603,6 +608,16 @@ func IPBlacklistIsNil() predicate.APIKey {
 // IPBlacklistNotNil applies the NotNil predicate on the "ip_blacklist" field.
 func IPBlacklistNotNil() predicate.APIKey {
 	return predicate.APIKey(sql.FieldNotNull(FieldIPBlacklist))
+}
+
+// QuotaEnabledEQ applies the EQ predicate on the "quota_enabled" field.
+func QuotaEnabledEQ(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldQuotaEnabled, v))
+}
+
+// QuotaEnabledNEQ applies the NEQ predicate on the "quota_enabled" field.
+func QuotaEnabledNEQ(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldQuotaEnabled, v))
 }
 
 // QuotaEQ applies the EQ predicate on the "quota" field.

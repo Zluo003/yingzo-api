@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"math"
@@ -36,6 +37,9 @@ var (
 	ErrAPIKeyExpired = infraerrors.Forbidden("API_KEY_EXPIRED", "api key 已过期")
 	// ErrAPIKeyQuotaExhausted = infraerrors.TooManyRequests("API_KEY_QUOTA_EXHAUSTED", "api key quota exhausted")
 	ErrAPIKeyQuotaExhausted = infraerrors.TooManyRequests("API_KEY_QUOTA_EXHAUSTED", "api key 额度已用完")
+	// Quota allocation errors
+	ErrInsufficientUnallocatedBalance      = infraerrors.BadRequest("INSUFFICIENT_UNALLOCATED_BALANCE", "可用余额池不足，无法分配该额度")
+	ErrAPIKeyQuotaDecreaseExceedsRemaining = infraerrors.BadRequest("API_KEY_QUOTA_DECREASE_EXCEEDS_REMAINING", "减少额度不能超过该 API Key 当前剩余可用额度")
 
 	// Rate limit errors
 	ErrAPIKeyRateLimit5hExceeded = infraerrors.TooManyRequests("API_KEY_RATE_5H_EXCEEDED", "api key 5小时限额已用完")
@@ -61,11 +65,12 @@ const (
 // 若编辑 Key 时无条件整行回写，并发累计的配额与限流计数就会被旧快照覆盖。
 // 因此调用方必须显式声明要改的列。
 type APIKeyUpdateFields struct {
-	Name      bool
-	Status    bool
-	Quota     bool
-	GroupID   bool
-	ExpiresAt bool
+	Name         bool
+	Status       bool
+	QuotaEnabled bool
+	Quota        bool
+	GroupID      bool
+	ExpiresAt    bool
 	// QuotaUsed 仅供"重置配额用量"路径声明；常规计费走 IncrementQuotaUsed。
 	QuotaUsed bool
 	// RateLimits 覆盖 rate_limit_5h / _1d / _7d 三个阈值。
@@ -123,6 +128,26 @@ type APIKeyRepository interface {
 
 type apiKeyAllByUserIDLister interface {
 	ListAllByUserID(ctx context.Context, userID int64, filters APIKeyListFilters) ([]APIKey, error)
+}
+
+type apiKeyQuotaAllocator interface {
+	CreateWithAllocatedQuota(ctx context.Context, key *APIKey, initialQuota float64) error
+}
+
+type apiKeyQuotaMutator interface {
+	MutateAPIKeyWithQuota(ctx context.Context, userID, keyID int64, fn func(current *APIKey, userBalance, otherAllocated float64) (APIKeyUpdateFields, error)) (*APIKey, error)
+}
+
+type apiKeyDeleteMetadataReader interface {
+	GetDeleteMetadata(ctx context.Context, id int64) (key string, ownerID int64, hasQuota bool, err error)
+}
+
+type apiKeyHistoryOwnerReader interface {
+	GetOwnerIDIncludeDeleted(ctx context.Context, id int64) (int64, error)
+}
+
+type apiKeyUsageFilterOptionLister interface {
+	ListUsageFilterOptions(ctx context.Context, userID int64) ([]APIKeyFilterOption, error)
 }
 
 // APIKeyRateLimitData holds rate limit usage and window state for an API key.
@@ -216,7 +241,8 @@ type CreateAPIKeyRequest struct {
 	IPBlacklist []string `json:"ip_blacklist"` // IP 黑名单
 
 	// Quota fields
-	Quota         float64 `json:"quota"`           // Quota limit in USD (0 = unlimited)
+	QuotaEnabled  *bool   `json:"quota_enabled"`   // Whether dedicated quota allocation is enabled
+	Quota         float64 `json:"quota"`           // Quota limit in USD/CNY (0 = unlimited unless quota_enabled is true)
 	ExpiresInDays *int    `json:"expires_in_days"` // Days until expiry (nil = never expires)
 
 	// Rate limit fields (0 = unlimited)
@@ -234,10 +260,12 @@ type UpdateAPIKeyRequest struct {
 	IPBlacklist *[]string `json:"ip_blacklist"` // IP 黑名单（nil 不修改，空数组清空）
 
 	// Quota fields
-	Quota           *float64   `json:"quota"`       // Quota limit in USD (nil = no change, 0 = unlimited)
-	ExpiresAt       *time.Time `json:"expires_at"`  // Expiration time (nil = no change)
-	ClearExpiration bool       `json:"-"`           // Clear expiration (internal use)
-	ResetQuota      *bool      `json:"reset_quota"` // Reset quota_used to 0
+	QuotaEnabled    *bool      `json:"quota_enabled"` // Enable/disable dedicated quota allocation (nil = no change)
+	QuotaDelta      *float64   `json:"quota_delta"`   // Relative quota adjustment (+ add from pool, - release to pool)
+	Quota           *float64   `json:"quota"`         // Quota limit in USD/CNY (nil = no change, 0 = unlimited unless quota_enabled is true)
+	ExpiresAt       *time.Time `json:"expires_at"`    // Expiration time (nil = no change)
+	ClearExpiration bool       `json:"-"`             // Clear expiration (internal use)
+	ResetQuota      *bool      `json:"reset_quota"`   // Reset quota_used to 0
 
 	// Rate limit fields (nil = no change, 0 = unlimited)
 	RateLimit5h         *float64 `json:"rate_limit_5h"`
@@ -259,6 +287,9 @@ func validateCreateAPIKeyRequest(req CreateAPIKeyRequest) error {
 			return err
 		}
 	}
+	if req.QuotaEnabled != nil && !*req.QuotaEnabled && req.Quota > 0 {
+		return infraerrors.BadRequest("API_KEY_QUOTA_CONFLICT", "quota must be 0 when quota_enabled is false")
+	}
 	if req.ExpiresInDays != nil && *req.ExpiresInDays <= 0 {
 		return infraerrors.BadRequest("API_KEY_EXPIRY_INVALID", "expires_in_days must be greater than zero")
 	}
@@ -273,13 +304,43 @@ func validateUpdateAPIKeyRequest(req UpdateAPIKeyRequest) error {
 			}
 		}
 	}
+	if req.QuotaDelta != nil {
+		if math.IsNaN(*req.QuotaDelta) || math.IsInf(*req.QuotaDelta, 0) {
+			return infraerrors.BadRequest("API_KEY_QUOTA_DELTA_INVALID", "quota_delta must be finite")
+		}
+		if QuantizeUsageBillingAmount(*req.QuotaDelta) == 0 {
+			return infraerrors.BadRequest("API_KEY_QUOTA_DELTA_INVALID", "quota_delta must not be zero")
+		}
+		if req.Quota != nil {
+			return infraerrors.BadRequest("API_KEY_QUOTA_CONFLICT", "quota and quota_delta cannot be specified together")
+		}
+		if req.QuotaEnabled != nil && !*req.QuotaEnabled {
+			return infraerrors.BadRequest("API_KEY_QUOTA_CONFLICT", "quota_delta cannot be specified when disabling quota")
+		}
+	}
+	if req.QuotaEnabled != nil && !*req.QuotaEnabled && req.Quota != nil && *req.Quota > 0 {
+		return infraerrors.BadRequest("API_KEY_QUOTA_CONFLICT", "quota must be 0 when quota_enabled is false")
+	}
 	return nil
+}
+
+func normalizeAPIKeyStatus(status string) string {
+	if status == "inactive" {
+		return StatusAPIKeyDisabled
+	}
+	return status
 }
 
 // APIKeyService API Key服务
 // RateLimitCacheInvalidator invalidates rate limit cache entries on manual reset.
 type RateLimitCacheInvalidator interface {
 	InvalidateAPIKeyRateLimit(ctx context.Context, keyID int64) error
+}
+
+// BalanceCacheInvalidator invalidates cached user unallocated balance entries
+// when API key quota allocations change or quota-bearing keys are deleted.
+type BalanceCacheInvalidator interface {
+	InvalidateUserBalance(ctx context.Context, userID int64) error
 }
 
 type APIKeyService struct {
@@ -292,6 +353,7 @@ type APIKeyService struct {
 	userGroupRateRepo         UserGroupRateRepository
 	cache                     APIKeyCache
 	rateLimitCacheInvalid     RateLimitCacheInvalidator // optional: invalidate Redis rate limit cache
+	balanceCacheInvalid       BalanceCacheInvalidator   // optional: invalidate Redis user balance pool cache
 	concurrencyService        *ConcurrencyService
 	cfg                       *config.Config
 	authCacheL1               *ristretto.Cache
@@ -365,6 +427,18 @@ func NewAPIKeyService(
 // Called after construction (e.g. in wire) to avoid circular dependencies.
 func (s *APIKeyService) SetRateLimitCacheInvalidator(inv RateLimitCacheInvalidator) {
 	s.rateLimitCacheInvalid = inv
+}
+
+// SetBalanceCacheInvalidator sets the optional user balance pool cache invalidator.
+func (s *APIKeyService) SetBalanceCacheInvalidator(inv BalanceCacheInvalidator) {
+	s.balanceCacheInvalid = inv
+}
+
+func (s *APIKeyService) invalidateQuotaCaches(ctx context.Context, userID int64) {
+	s.InvalidateAuthCacheByUserID(ctx, userID)
+	if s.balanceCacheInvalid != nil {
+		_ = s.balanceCacheInvalid.InvalidateUserBalance(ctx, userID)
+	}
 }
 
 func (s *APIKeyService) SetConcurrencyService(concurrencyService *ConcurrencyService) {
@@ -532,20 +606,34 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		}
 	}
 
+	quota := QuantizeUsageBillingAmount(req.Quota)
+	quotaEnabled := quota > 0
+	if req.QuotaEnabled != nil {
+		quotaEnabled = *req.QuotaEnabled
+		if !quotaEnabled {
+			quota = 0
+		}
+	}
+	initialStatus := StatusActive
+	if quotaEnabled && quota == 0 {
+		initialStatus = StatusAPIKeyQuotaExhausted
+	}
+
 	// 创建API Key记录
 	apiKey := &APIKey{
-		UserID:      userID,
-		Key:         key,
-		Name:        html.EscapeString(req.Name),
-		GroupID:     req.GroupID,
-		Status:      StatusActive,
-		IPWhitelist: req.IPWhitelist,
-		IPBlacklist: req.IPBlacklist,
-		Quota:       req.Quota,
-		QuotaUsed:   0,
-		RateLimit5h: req.RateLimit5h,
-		RateLimit1d: req.RateLimit1d,
-		RateLimit7d: req.RateLimit7d,
+		UserID:       userID,
+		Key:          key,
+		Name:         html.EscapeString(req.Name),
+		GroupID:      req.GroupID,
+		Status:       initialStatus,
+		IPWhitelist:  req.IPWhitelist,
+		IPBlacklist:  req.IPBlacklist,
+		QuotaEnabled: quotaEnabled,
+		Quota:        quota,
+		QuotaUsed:    0,
+		RateLimit5h:  req.RateLimit5h,
+		RateLimit1d:  req.RateLimit1d,
+		RateLimit7d:  req.RateLimit7d,
 	}
 
 	// Set expiration time if specified
@@ -554,11 +642,32 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		apiKey.ExpiresAt = &expiresAt
 	}
 
-	if err := s.apiKeyRepo.Create(ctx, apiKey); err != nil {
-		return nil, fmt.Errorf("create api key: %w", err)
+	if quotaEnabled {
+		if allocator, ok := s.apiKeyRepo.(apiKeyQuotaAllocator); ok {
+			if err := allocator.CreateWithAllocatedQuota(ctx, apiKey, quota); err != nil {
+				if errors.Is(err, ErrInsufficientUnallocatedBalance) || errors.Is(err, ErrAPIKeyExists) {
+					return nil, err
+				}
+				return nil, fmt.Errorf("create api key: %w", err)
+			}
+		} else {
+			if quota > user.UnallocatedBalance() {
+				return nil, ErrInsufficientUnallocatedBalance
+			}
+			if err := s.apiKeyRepo.Create(ctx, apiKey); err != nil {
+				return nil, fmt.Errorf("create api key: %w", err)
+			}
+		}
+	} else {
+		if err := s.apiKeyRepo.Create(ctx, apiKey); err != nil {
+			return nil, fmt.Errorf("create api key: %w", err)
+		}
 	}
 
 	s.InvalidateAuthCacheByKey(ctx, apiKey.Key)
+	if quotaEnabled {
+		s.invalidateQuotaCaches(ctx, userID)
+	}
 	s.compileAPIKeyIPRules(apiKey)
 
 	return apiKey, nil
@@ -762,15 +871,6 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	if err := validateUpdateAPIKeyRequest(req); err != nil {
 		return nil, err
 	}
-	apiKey, err := s.apiKeyRepo.GetByID(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("get api key: %w", err)
-	}
-
-	// 验证所有权
-	if apiKey.UserID != userID {
-		return nil, ErrInsufficientPerms
-	}
 
 	// 验证 IP 白名单格式
 	if req.IPWhitelist != nil && len(*req.IPWhitelist) > 0 {
@@ -786,21 +886,8 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		}
 	}
 
-	// fields 只登记本次请求真正要改的列。quota_used 与 usage_5h/1d/7d 由计费热路径
-	// 原子递增，除非用户显式点了"重置"，否则这里不用快照把它们写回去。
-	var fields APIKeyUpdateFields
-	// 下面若干分支会顺带把 Status 改回 active（配额扩容、清除过期等），
-	// 所以用原始值比对来决定是否写 status，而不是只看 req.Status。
-	originalStatus := apiKey.Status
-
-	// 更新字段
-	if req.Name != nil {
-		apiKey.Name = html.EscapeString(*req.Name)
-		fields.Name = true
-	}
-
 	if req.GroupID != nil {
-		// 验证分组权限
+		// 验证分组权限（在进入行锁事务前完成）
 		user, err := s.userRepo.GetByID(ctx, userID)
 		if err != nil {
 			return nil, fmt.Errorf("get user: %w", err)
@@ -814,54 +901,239 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		if !s.canUserBindGroup(ctx, user, group) {
 			return nil, ErrGroupNotAllowed
 		}
+	}
 
+	hasQuotaRequest := req.QuotaEnabled != nil || req.QuotaDelta != nil || req.Quota != nil || (req.ResetQuota != nil && *req.ResetQuota)
+	resetRateLimit := req.ResetRateLimitUsage != nil && *req.ResetRateLimitUsage
+
+	var (
+		apiKey       *APIKey
+		quotaChanged bool
+		err          error
+	)
+
+	if mutator, ok := s.apiKeyRepo.(apiKeyQuotaMutator); ok && (hasQuotaRequest || req.Status != nil) {
+		apiKey, err = mutator.MutateAPIKeyWithQuota(ctx, userID, id, func(current *APIKey, userBalance, otherAllocated float64) (APIKeyUpdateFields, error) {
+			fields, changed, applyErr := applyAPIKeyUpdate(current, req, userBalance, otherAllocated, true)
+			quotaChanged = changed
+			return fields, applyErr
+		})
+		if err != nil {
+			if errors.Is(err, ErrInsufficientPerms) ||
+				errors.Is(err, ErrInsufficientUnallocatedBalance) ||
+				errors.Is(err, ErrAPIKeyQuotaDecreaseExceedsRemaining) {
+				return nil, err
+			}
+			var appErr *infraerrors.ApplicationError
+			if errors.As(err, &appErr) && appErr.Code == 400 {
+				return nil, err
+			}
+			if errors.Is(err, ErrAPIKeyNotFound) {
+				return nil, fmt.Errorf("get api key: %w", err)
+			}
+			return nil, fmt.Errorf("update api key: %w", err)
+		}
+	} else {
+		apiKey, err = s.apiKeyRepo.GetByID(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("get api key: %w", err)
+		}
+		if apiKey.UserID != userID {
+			return nil, ErrInsufficientPerms
+		}
+
+		var (
+			userBalance       float64
+			otherAllocated    float64
+			hasBalanceContext bool
+		)
+		if hasQuotaRequest && s.userRepo != nil {
+			user, userErr := s.userRepo.GetByID(ctx, userID)
+			if userErr != nil {
+				return nil, fmt.Errorf("get user: %w", userErr)
+			}
+			userBalance = user.Balance
+			currentRem := 0.0
+			if apiKey.HasQuotaLimit() {
+				currentRem = apiKey.GetQuotaRemaining()
+			}
+			otherAllocated = QuantizeUsageBillingAmount(math.Max(0, user.AllocatedQuota-currentRem))
+			hasBalanceContext = true
+		}
+
+		fields, changed, applyErr := applyAPIKeyUpdate(apiKey, req, userBalance, otherAllocated, hasBalanceContext)
+		if applyErr != nil {
+			return nil, applyErr
+		}
+		quotaChanged = changed
+
+		if err := s.apiKeyRepo.Update(ctx, apiKey, fields); err != nil {
+			return nil, fmt.Errorf("update api key: %w", err)
+		}
+	}
+
+	if req.Status != nil && s.cache != nil {
+		_ = s.cache.DeleteCreateAttemptCount(ctx, apiKey.UserID)
+	}
+
+	s.InvalidateAuthCacheByKey(ctx, apiKey.Key)
+	if quotaChanged {
+		s.invalidateQuotaCaches(ctx, userID)
+	}
+	s.compileAPIKeyIPRules(apiKey)
+
+	// Invalidate Redis rate limit cache so reset takes effect immediately
+	if resetRateLimit && s.rateLimitCacheInvalid != nil {
+		_ = s.rateLimitCacheInvalid.InvalidateAPIKeyRateLimit(ctx, apiKey.ID)
+	}
+
+	return apiKey, nil
+}
+
+func applyAPIKeyUpdate(
+	apiKey *APIKey,
+	req UpdateAPIKeyRequest,
+	userBalance, otherAllocated float64,
+	hasBalanceContext bool,
+) (APIKeyUpdateFields, bool, error) {
+	// fields 只登记本次请求真正要改的列。quota_used 与 usage_5h/1d/7d 由计费热路径
+	// 原子递增，除非用户显式点了"重置"，否则这里不用快照把它们写回去。
+	var fields APIKeyUpdateFields
+	originalStatus := apiKey.Status
+	wasQuotaEnabled := apiKey.HasQuotaLimit()
+	oldRemaining := 0.0
+	if wasQuotaEnabled {
+		oldRemaining = apiKey.GetQuotaRemaining()
+	}
+
+	if req.Name != nil {
+		apiKey.Name = html.EscapeString(*req.Name)
+		fields.Name = true
+	}
+
+	if req.GroupID != nil {
 		apiKey.GroupID = req.GroupID
 		fields.GroupID = true
 	}
 
 	if req.Status != nil {
-		apiKey.Status = *req.Status
+		apiKey.Status = normalizeAPIKeyStatus(*req.Status)
 		fields.Status = true
-		// 如果状态改变，清除Redis缓存
-		if s.cache != nil {
-			_ = s.cache.DeleteCreateAttemptCount(ctx, apiKey.UserID)
-		}
 	}
 
-	// Update quota fields
-	if req.Quota != nil {
-		apiKey.Quota = *req.Quota
-		fields.Quota = true
-		// If quota now has room, or is changed to unlimited, reactivate exhausted keys.
-		if apiKey.Status == StatusAPIKeyQuotaExhausted && (*req.Quota <= 0 || *req.Quota > apiKey.QuotaUsed) {
-			apiKey.Status = StatusActive
-		}
-	}
 	if req.ResetQuota != nil && *req.ResetQuota {
 		apiKey.QuotaUsed = 0
 		fields.QuotaUsed = true
-		// If resetting quota and status was quota_exhausted, reactivate
+	}
+
+	maxAllowedForKey := QuantizeUsageBillingAmount(math.Max(0, userBalance-otherAllocated))
+
+	switch {
+	case req.QuotaEnabled != nil && !*req.QuotaEnabled:
+		apiKey.QuotaEnabled = false
+		apiKey.Quota = 0
+		fields.QuotaEnabled = true
+		fields.Quota = true
 		if apiKey.Status == StatusAPIKeyQuotaExhausted {
 			apiKey.Status = StatusActive
 		}
+
+	case req.QuotaDelta != nil:
+		if !wasQuotaEnabled && (req.QuotaEnabled == nil || !*req.QuotaEnabled) {
+			return fields, false, infraerrors.BadRequest("API_KEY_QUOTA_NOT_ENABLED", "请先为该 API Key 启用配额")
+		}
+		delta := QuantizeUsageBillingAmount(*req.QuotaDelta)
+		baseRemaining := 0.0
+		if wasQuotaEnabled {
+			baseRemaining = QuantizeUsageBillingAmount(math.Max(0, apiKey.Quota-apiKey.QuotaUsed))
+		}
+		if delta < 0 && -delta > baseRemaining {
+			return fields, false, ErrAPIKeyQuotaDecreaseExceedsRemaining
+		}
+		newRemaining := QuantizeUsageBillingAmount(baseRemaining + delta)
+		if hasBalanceContext && newRemaining > oldRemaining && newRemaining > maxAllowedForKey {
+			return fields, false, ErrInsufficientUnallocatedBalance
+		}
+		apiKey.QuotaEnabled = true
+		apiKey.Quota = QuantizeUsageBillingAmount(apiKey.QuotaUsed + newRemaining)
+		fields.QuotaEnabled = true
+		fields.Quota = true
+		if newRemaining > 0 && apiKey.Status == StatusAPIKeyQuotaExhausted {
+			apiKey.Status = StatusActive
+		} else if newRemaining <= 0 && apiKey.Status == StatusActive {
+			apiKey.Status = StatusAPIKeyQuotaExhausted
+		}
+
+	case req.Quota != nil:
+		targetQuota := QuantizeUsageBillingAmount(*req.Quota)
+		if targetQuota == 0 && (req.QuotaEnabled == nil || !*req.QuotaEnabled) {
+			// 兼容旧语义：未显式传 quota_enabled=true 时，quota=0 表示关闭配额限制。
+			if apiKey.QuotaEnabled || req.QuotaEnabled != nil {
+				apiKey.QuotaEnabled = false
+				fields.QuotaEnabled = true
+			}
+			apiKey.Quota = 0
+			fields.Quota = true
+			if apiKey.Status == StatusAPIKeyQuotaExhausted {
+				apiKey.Status = StatusActive
+			}
+		} else {
+			newRemaining := QuantizeUsageBillingAmount(math.Max(0, targetQuota-apiKey.QuotaUsed))
+			if hasBalanceContext && newRemaining > oldRemaining && newRemaining > maxAllowedForKey {
+				return fields, false, ErrInsufficientUnallocatedBalance
+			}
+			if !wasQuotaEnabled || req.QuotaEnabled != nil {
+				apiKey.QuotaEnabled = true
+				fields.QuotaEnabled = true
+			}
+			apiKey.Quota = targetQuota
+			fields.Quota = true
+			if newRemaining > 0 && apiKey.Status == StatusAPIKeyQuotaExhausted {
+				apiKey.Status = StatusActive
+			} else if newRemaining <= 0 && apiKey.Status == StatusActive {
+				apiKey.Status = StatusAPIKeyQuotaExhausted
+			}
+		}
+
+	case req.QuotaEnabled != nil && *req.QuotaEnabled:
+		apiKey.QuotaEnabled = true
+		fields.QuotaEnabled = true
+		if !wasQuotaEnabled {
+			apiKey.Quota = QuantizeUsageBillingAmount(apiKey.QuotaUsed)
+			fields.Quota = true
+			if apiKey.Status == StatusActive {
+				apiKey.Status = StatusAPIKeyQuotaExhausted
+			}
+		}
+
+	case req.ResetQuota != nil && *req.ResetQuota:
+		if apiKey.HasQuotaLimit() {
+			newRemaining := QuantizeUsageBillingAmount(math.Max(0, apiKey.Quota-apiKey.QuotaUsed))
+			if hasBalanceContext && newRemaining > oldRemaining && newRemaining > maxAllowedForKey {
+				return fields, false, ErrInsufficientUnallocatedBalance
+			}
+			if apiKey.Status == StatusAPIKeyQuotaExhausted && newRemaining > 0 {
+				apiKey.Status = StatusActive
+			}
+		} else if apiKey.Status == StatusAPIKeyQuotaExhausted {
+			apiKey.Status = StatusActive
+		}
 	}
+
 	if req.ClearExpiration {
 		apiKey.ExpiresAt = nil
 		fields.ExpiresAt = true
-		// If clearing expiry and status was expired, reactivate
 		if apiKey.Status == StatusAPIKeyExpired {
 			apiKey.Status = StatusActive
 		}
 	} else if req.ExpiresAt != nil {
 		apiKey.ExpiresAt = req.ExpiresAt
 		fields.ExpiresAt = true
-		// If extending expiry and status was expired, reactivate
 		if apiKey.Status == StatusAPIKeyExpired && time.Now().Before(*req.ExpiresAt) {
 			apiKey.Status = StatusActive
 		}
 	}
 
-	// 更新 IP 限制（nil 不修改，空数组清空设置）
 	if req.IPWhitelist != nil {
 		apiKey.IPWhitelist = *req.IPWhitelist
 		fields.IPRules = true
@@ -871,7 +1143,6 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		fields.IPRules = true
 	}
 
-	// Update rate limit configuration
 	if req.RateLimit5h != nil {
 		apiKey.RateLimit5h = *req.RateLimit5h
 		fields.RateLimits = true
@@ -884,8 +1155,7 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		apiKey.RateLimit7d = *req.RateLimit7d
 		fields.RateLimits = true
 	}
-	resetRateLimit := req.ResetRateLimitUsage != nil && *req.ResetRateLimitUsage
-	if resetRateLimit {
+	if req.ResetRateLimitUsage != nil && *req.ResetRateLimitUsage {
 		apiKey.Usage5h = 0
 		apiKey.Usage1d = 0
 		apiKey.Usage7d = 0
@@ -895,29 +1165,32 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		fields.RateLimitUsage = true
 	}
 
-	// 上面的自动复活分支可能改了 status，这里统一登记。
+	// 启用配额且额度已耗尽时，重新启用应落回 quota_exhausted，防止穿透使用公共余额池。
+	if apiKey.Status == StatusActive && apiKey.HasQuotaLimit() && apiKey.QuotaUsed >= apiKey.Quota {
+		apiKey.Status = StatusAPIKeyQuotaExhausted
+	}
+
 	if apiKey.Status != originalStatus {
 		fields.Status = true
 	}
 
-	if err := s.apiKeyRepo.Update(ctx, apiKey, fields); err != nil {
-		return nil, fmt.Errorf("update api key: %w", err)
-	}
-
-	s.InvalidateAuthCacheByKey(ctx, apiKey.Key)
-	s.compileAPIKeyIPRules(apiKey)
-
-	// Invalidate Redis rate limit cache so reset takes effect immediately
-	if resetRateLimit && s.rateLimitCacheInvalid != nil {
-		_ = s.rateLimitCacheInvalid.InvalidateAPIKeyRateLimit(ctx, apiKey.ID)
-	}
-
-	return apiKey, nil
+	quotaChanged := fields.QuotaEnabled || fields.Quota || fields.QuotaUsed
+	return fields, quotaChanged, nil
 }
 
 // Delete 删除API Key
 func (s *APIKeyService) Delete(ctx context.Context, id int64, userID int64) error {
-	key, ownerID, err := s.apiKeyRepo.GetKeyAndOwnerID(ctx, id)
+	var (
+		key      string
+		ownerID  int64
+		hasQuota bool
+		err      error
+	)
+	if reader, ok := s.apiKeyRepo.(apiKeyDeleteMetadataReader); ok {
+		key, ownerID, hasQuota, err = reader.GetDeleteMetadata(ctx, id)
+	} else {
+		key, ownerID, err = s.apiKeyRepo.GetKeyAndOwnerID(ctx, id)
+	}
 	if err != nil {
 		return fmt.Errorf("get api key: %w", err)
 	}
@@ -937,9 +1210,57 @@ func (s *APIKeyService) Delete(ctx context.Context, id int64, userID int64) erro
 		_ = s.cache.DeleteCreateAttemptCount(ctx, userID)
 	}
 	s.InvalidateAuthCacheByKey(ctx, key)
+	if hasQuota {
+		s.invalidateQuotaCaches(ctx, userID)
+	}
 	s.lastUsedTouchL1.Delete(id)
 
 	return nil
+}
+
+// VerifyUserKeyHistoryAccess 校验用户是否拥有指定 API Key（含已软删除记录），用于历史使用记录筛选。
+func (s *APIKeyService) VerifyUserKeyHistoryAccess(ctx context.Context, userID, keyID int64) error {
+	var (
+		ownerID int64
+		err     error
+	)
+	if reader, ok := s.apiKeyRepo.(apiKeyHistoryOwnerReader); ok {
+		ownerID, err = reader.GetOwnerIDIncludeDeleted(ctx, keyID)
+	} else {
+		_, ownerID, err = s.apiKeyRepo.GetKeyAndOwnerID(ctx, keyID)
+	}
+	if err != nil {
+		return err
+	}
+	if ownerID != userID {
+		return ErrInsufficientPerms
+	}
+	return nil
+}
+
+// ListUsageFilterOptions 返回用户使用记录筛选下拉选项（含产生过消费的已删除 Key）。
+func (s *APIKeyService) ListUsageFilterOptions(ctx context.Context, userID int64) ([]APIKeyFilterOption, error) {
+	if lister, ok := s.apiKeyRepo.(apiKeyUsageFilterOptionLister); ok {
+		options, err := lister.ListUsageFilterOptions(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("list usage filter options: %w", err)
+		}
+		return options, nil
+	}
+	keys, _, err := s.apiKeyRepo.ListByUserID(ctx, userID, pagination.PaginationParams{Page: 1, PageSize: 200}, APIKeyListFilters{})
+	if err != nil {
+		return nil, fmt.Errorf("list api keys: %w", err)
+	}
+	options := make([]APIKeyFilterOption, 0, len(keys))
+	for i := range keys {
+		options = append(options, APIKeyFilterOption{
+			ID:      keys[i].ID,
+			Name:    keys[i].Name,
+			Status:  keys[i].Status,
+			Deleted: keys[i].DeletedAt != nil,
+		})
+	}
+	return options, nil
 }
 
 // ValidateKey 验证API Key是否有效（用于认证中间件）
@@ -1165,7 +1486,7 @@ func (s *APIKeyService) UpdateQuotaUsed(ctx context.Context, apiKeyID int64, cos
 	}
 
 	// If quota is set and now exhausted, update status
-	if apiKey.Quota > 0 && newQuotaUsed >= apiKey.Quota {
+	if apiKey.HasQuotaLimit() && newQuotaUsed >= apiKey.Quota {
 		apiKey.Status = StatusAPIKeyQuotaExhausted
 		// 只写 status：这条位于计费热路径，若整行回写会把刚刚原子递增的
 		// quota_used 与限流用量按快照覆盖掉。

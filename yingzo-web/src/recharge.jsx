@@ -428,6 +428,7 @@ export function Recharge({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [balance, setBalance] = useState(user?.balance ?? null);
+  const [balanceUser, setBalanceUser] = useState(user || null);
   const [tab, setTab] = useState('recharge');
   const [amount, setAmount] = useState(50);
   const [methods, setMethods] = useState([]);
@@ -441,7 +442,10 @@ export function Recharge({
   const refreshBalance = useCallback(() => {
     return request('/auth/me').then(x => {
       const u = x?.user || x;
-      if (u?.balance != null) setBalance(u.balance);
+      if (u?.balance != null) {
+        setBalance(u.balance);
+        setBalanceUser(u);
+      }
       setUser(prev => {
         const next = {
           ...(prev || {}),
@@ -807,11 +811,22 @@ export function Recharge({
     {!loading && <>
       <div className="recharge-summary">
         <div className="panel balance-card">
-          <small>{tr("当前余额")}</small>
-          <div className="balance">{balance != null ? `${currencySymbol()}${formatNumber(Number(balance), {
+          <small>{Number(balanceUser?.allocated_quota ?? user?.allocated_quota ?? 0) > 0 ? tr("公共余额池") : tr("当前余额")}</small>
+          <div className="balance">{balance != null ? `${currencySymbol()}${formatNumber(Number(balanceUser?.available_balance ?? user?.available_balance ?? Math.max(0, Number(balance) - Number(balanceUser?.allocated_quota ?? user?.allocated_quota ?? 0))), {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2
             })}` : '—'}</div>
+          {balance != null && Number(balanceUser?.allocated_quota ?? user?.allocated_quota ?? 0) > 0 && <p className="balance-subnote">{tr("账户总额 {{value1}}{{value2}}（含 Key 已分配剩余 {{value1}}{{value3}}）", {
+              value1: currencySymbol(),
+              value2: formatNumber(Number(balanceUser?.balance ?? balance), {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+              }),
+              value3: formatNumber(Number(balanceUser?.allocated_quota ?? user?.allocated_quota ?? 0), {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+              })
+            })}</p>}
           {multiplier > 0 && multiplier !== 1 && <span className="badge recharge-bonus"><Trans i18nKey="充值到账 ×<0/>" components={[<>{multiplier}</>]} /></span>}
         </div>
         {showBalanceTab && showSubscriptionTab && <div className="recharge-tabs">

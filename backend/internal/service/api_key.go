@@ -1,6 +1,7 @@
 package service
 
 import (
+	"math"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
@@ -43,14 +44,16 @@ type APIKey struct {
 	LastUsedIP          *string
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	DeletedAt           *time.Time
 	User                *User
 	Group               *Group
 	CurrentConcurrency  int
 
 	// Quota fields
-	Quota     float64    // Quota limit in USD (0 = unlimited)
-	QuotaUsed float64    // Used quota amount
-	ExpiresAt *time.Time // Expiration time (nil = never expires)
+	QuotaEnabled bool       // Whether dedicated allocated quota is enabled for this API key
+	Quota        float64    // Quota limit in USD/CNY (0 = unlimited when QuotaEnabled is false)
+	QuotaUsed    float64    // Used quota amount
+	ExpiresAt    *time.Time // Expiration time (nil = never expires)
 
 	// Rate limit fields
 	RateLimit5h   float64    // Rate limit in USD per 5h (0 = unlimited)
@@ -81,9 +84,15 @@ func (k *APIKey) IsExpired() bool {
 	return time.Now().After(*k.ExpiresAt)
 }
 
+// HasQuotaLimit reports whether the API key uses a dedicated quota cap.
+// Legacy records/tests with Quota > 0 continue to be treated as quota-enabled.
+func (k *APIKey) HasQuotaLimit() bool {
+	return k != nil && (k.QuotaEnabled || k.Quota > 0)
+}
+
 // IsQuotaExhausted checks if the API key quota is exhausted
 func (k *APIKey) IsQuotaExhausted() bool {
-	if k.Quota <= 0 {
+	if !k.HasQuotaLimit() {
 		return false // unlimited
 	}
 	return k.QuotaUsed >= k.Quota
@@ -91,14 +100,10 @@ func (k *APIKey) IsQuotaExhausted() bool {
 
 // GetQuotaRemaining returns remaining quota (-1 for unlimited)
 func (k *APIKey) GetQuotaRemaining() float64 {
-	if k.Quota <= 0 {
+	if !k.HasQuotaLimit() {
 		return -1 // unlimited
 	}
-	remaining := k.Quota - k.QuotaUsed
-	if remaining < 0 {
-		return 0
-	}
-	return remaining
+	return QuantizeUsageBillingAmount(math.Max(0, k.Quota-k.QuotaUsed))
 }
 
 // GetDaysUntilExpiry returns days until expiry (-1 for never expires)
@@ -142,4 +147,13 @@ type APIKeyListFilters struct {
 	Search  string
 	Status  string
 	GroupID *int64 // nil=不筛选, 0=无分组, >0=指定分组
+}
+
+// APIKeyFilterOption represents a minimal API key entry for usage filtering,
+// including soft-deleted keys that still have historical usage logs.
+type APIKeyFilterOption struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	Deleted bool   `json:"deleted"`
 }

@@ -268,7 +268,8 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 				}
 			} else {
 				// 非订阅模式 或 订阅模式但 subscriptionService 未注入：回退到余额检查
-				if !musicAdmission && apiKeyBalanceBelowAuthThreshold(apiKey.User.Balance, cfg) {
+				// 启用专属配额的 Key 校验账户总余额，未启用配额的 Key 校验公共余额池。
+				if !musicAdmission && apiKeyBalanceBelowAuthThreshold(apiKeyEffectiveAuthBalance(apiKey), cfg) {
 					AbortWithError(c, 403, "INSUFFICIENT_BALANCE", "Insufficient account balance")
 					return
 				}
@@ -293,6 +294,16 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 
 		c.Next()
 	}
+}
+
+func apiKeyEffectiveAuthBalance(apiKey *service.APIKey) float64 {
+	if apiKey == nil || apiKey.User == nil {
+		return 0
+	}
+	if apiKey.HasQuotaLimit() {
+		return apiKey.User.Balance
+	}
+	return apiKey.User.UnallocatedBalance()
 }
 
 func apiKeyHeadersTooLarge(c *gin.Context) bool {

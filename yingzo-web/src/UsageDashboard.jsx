@@ -29,10 +29,24 @@ export default function UsageDashboard() {
     models: []
   });
   const [knownModels, setKnownModels] = useState([]);
+  const [apiKeys, setApiKeys] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const filters = query.filters;
   const granularity = filters.startDate === filters.endDate ? 'hour' : 'day';
+  useEffect(() => {
+    const controller = new AbortController();
+    request('/keys/filter-options', {
+      signal: controller.signal
+    }).then(result => {
+      if (controller.signal.aborted) return;
+      const items = Array.isArray(result) ? result : result?.items || [];
+      setApiKeys(items);
+    }).catch(() => {
+      if (!controller.signal.aborted) setApiKeys([]);
+    });
+    return () => controller.abort();
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     const params = usageFilterQuery(filters);
@@ -80,7 +94,7 @@ export default function UsageDashboard() {
   const modelTotal = pieModels.reduce((sum, model) => sum + costOf(model), 0);
   let pieOffset = 0;
   return <>
-    <UsageFilters filters={filters} models={knownModels} onApply={next => setQuery(current => ({
+    <UsageFilters filters={filters} models={knownModels} apiKeys={apiKeys} onApply={next => setQuery(current => ({
       ...current,
       page: 1,
       filters: next

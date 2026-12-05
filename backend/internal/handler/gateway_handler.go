@@ -1631,15 +1631,28 @@ func (h *GatewayHandler) Usage(c *gin.Context) {
 		}
 	}
 
+	effectiveKey := apiKey
+	if h.apiKeyService != nil && apiKey.ID > 0 {
+		freshKey, keyErr := h.apiKeyService.GetByID(ctx, apiKey.ID)
+		if keyErr != nil {
+			if errors.Is(keyErr, service.ErrAPIKeyNotFound) {
+				h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
+				return
+			}
+		} else if freshKey != nil {
+			effectiveKey = freshKey
+		}
+	}
+
 	// 判断模式: key 有总额度或速率限制 → quota_limited，否则 → unrestricted
-	isQuotaLimited := apiKey.Quota > 0 || apiKey.HasRateLimits()
+	isQuotaLimited := effectiveKey.HasQuotaLimit() || effectiveKey.HasRateLimits()
 
 	if isQuotaLimited {
-		h.usageQuotaLimited(c, ctx, apiKey, usageData, dailyUsage, modelStats)
+		h.usageQuotaLimited(c, ctx, effectiveKey, usageData, dailyUsage, modelStats)
 		return
 	}
 
-	h.usageUnrestricted(c, ctx, apiKey, subject, usageData, dailyUsage, modelStats)
+	h.usageUnrestricted(c, ctx, effectiveKey, subject, usageData, dailyUsage, modelStats)
 }
 
 // parseUsageDateRange 解析 start_date / end_date query params，默认返回近 30 天范围
@@ -1718,7 +1731,7 @@ func (h *GatewayHandler) usageQuotaLimited(c *gin.Context, ctx context.Context, 
 	}
 
 	// 总额度信息
-	if apiKey.Quota > 0 {
+	if apiKey.HasQuotaLimit() {
 		remaining := apiKey.GetQuotaRemaining()
 		resp["quota"] = gin.H{
 			"limit":     apiKey.Quota,
@@ -1850,13 +1863,14 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 		return
 	}
 
+	availableBalance := latestUser.UnallocatedBalance()
 	resp := gin.H{
 		"mode":      "unrestricted",
 		"isValid":   true,
 		"planName":  "钱包余额",
-		"remaining": latestUser.Balance,
+		"remaining": availableBalance,
 		"unit":      "USD",
-		"balance":   latestUser.Balance,
+		"balance":   availableBalance,
 	}
 	if usageData != nil {
 		resp["usage"] = usageData

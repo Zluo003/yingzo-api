@@ -13,7 +13,7 @@ func (s *APIKeyService) InvalidateAuthCacheByKey(ctx context.Context, key string
 
 // InvalidateAuthCacheByUserID 清除用户相关的 API Key 认证缓存
 func (s *APIKeyService) InvalidateAuthCacheByUserID(ctx context.Context, userID int64) {
-	if userID <= 0 {
+	if s == nil || userID <= 0 || (s.authCacheL1 == nil && s.cache == nil) {
 		return
 	}
 	keys, err := s.apiKeyRepo.ListKeysByUserID(ctx, userID)
@@ -25,7 +25,7 @@ func (s *APIKeyService) InvalidateAuthCacheByUserID(ctx context.Context, userID 
 
 // InvalidateAuthCacheByGroupID 清除分组相关的 API Key 认证缓存
 func (s *APIKeyService) InvalidateAuthCacheByGroupID(ctx context.Context, groupID int64) {
-	if groupID <= 0 {
+	if s == nil || groupID <= 0 || (s.authCacheL1 == nil && s.cache == nil) {
 		return
 	}
 	keys, err := s.apiKeyRepo.ListKeysByGroupID(ctx, groupID)

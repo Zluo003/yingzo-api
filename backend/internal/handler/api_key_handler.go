@@ -37,7 +37,8 @@ type CreateAPIKeyRequest struct {
 	CustomKey     *string  `json:"custom_key"`      // 可选的自定义key
 	IPWhitelist   []string `json:"ip_whitelist"`    // IP 白名单
 	IPBlacklist   []string `json:"ip_blacklist"`    // IP 黑名单
-	Quota         *float64 `json:"quota"`           // 配额限制 (USD)
+	QuotaEnabled  *bool    `json:"quota_enabled"`   // 是否启用专属配额
+	Quota         *float64 `json:"quota"`           // 配额限制
 	ExpiresInDays *int     `json:"expires_in_days"` // 过期天数
 
 	// Rate limit fields (0 = unlimited)
@@ -48,14 +49,16 @@ type CreateAPIKeyRequest struct {
 
 // UpdateAPIKeyRequest represents the update API key request payload
 type UpdateAPIKeyRequest struct {
-	Name        string    `json:"name"`
-	GroupID     *int64    `json:"group_id"`
-	Status      string    `json:"status" binding:"omitempty,oneof=active inactive"`
-	IPWhitelist *[]string `json:"ip_whitelist"` // IP 白名单（nil 不修改，空数组清空）
-	IPBlacklist *[]string `json:"ip_blacklist"` // IP 黑名单（nil 不修改，空数组清空）
-	Quota       *float64  `json:"quota"`        // 配额限制 (USD), 0=无限制
-	ExpiresAt   *string   `json:"expires_at"`   // 过期时间 (ISO 8601)
-	ResetQuota  *bool     `json:"reset_quota"`  // 重置已用配额
+	Name         string    `json:"name"`
+	GroupID      *int64    `json:"group_id"`
+	Status       string    `json:"status" binding:"omitempty,oneof=active inactive disabled"`
+	IPWhitelist  *[]string `json:"ip_whitelist"`  // IP 白名单（nil 不修改，空数组清空）
+	IPBlacklist  *[]string `json:"ip_blacklist"`  // IP 黑名单（nil 不修改，空数组清空）
+	QuotaEnabled *bool     `json:"quota_enabled"` // 是否启用专属配额
+	QuotaDelta   *float64  `json:"quota_delta"`   // 相对配额调整（正数增加、负数减少）
+	Quota        *float64  `json:"quota"`         // 配额限制, 0=无限制（除非显式 quota_enabled=true）
+	ExpiresAt    *string   `json:"expires_at"`    // 过期时间 (ISO 8601)
+	ResetQuota   *bool     `json:"reset_quota"`   // 重置已用配额
 
 	// Rate limit fields (nil = no change, 0 = unlimited)
 	RateLimit5h         *float64 `json:"rate_limit_5h"`
@@ -69,6 +72,9 @@ func validAPIKeyLimit(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 
 func validateAPIKeyCreateRequest(req CreateAPIKeyRequest) error {
 	if req.Quota != nil && !validAPIKeyLimit(*req.Quota) {
 		return errors.New("invalid quota")
+	}
+	if req.QuotaEnabled != nil && !*req.QuotaEnabled && req.Quota != nil && *req.Quota > 0 {
+		return errors.New("quota must be 0 when quota_enabled is false")
 	}
 	if req.RateLimit5h != nil && !validAPIKeyLimit(*req.RateLimit5h) {
 		return errors.New("invalid rate_limit_5h")
@@ -88,6 +94,20 @@ func validateAPIKeyCreateRequest(req CreateAPIKeyRequest) error {
 func validateAPIKeyUpdateRequest(req UpdateAPIKeyRequest) error {
 	if req.Quota != nil && !validAPIKeyLimit(*req.Quota) {
 		return errors.New("invalid quota")
+	}
+	if req.QuotaDelta != nil {
+		if math.IsNaN(*req.QuotaDelta) || math.IsInf(*req.QuotaDelta, 0) || service.QuantizeUsageBillingAmount(*req.QuotaDelta) == 0 {
+			return errors.New("invalid quota_delta")
+		}
+		if req.Quota != nil {
+			return errors.New("quota and quota_delta cannot be specified together")
+		}
+		if req.QuotaEnabled != nil && !*req.QuotaEnabled {
+			return errors.New("quota_delta cannot be specified when disabling quota")
+		}
+	}
+	if req.QuotaEnabled != nil && !*req.QuotaEnabled && req.Quota != nil && *req.Quota > 0 {
+		return errors.New("quota must be 0 when quota_enabled is false")
 	}
 	if req.RateLimit5h != nil && !validAPIKeyLimit(*req.RateLimit5h) {
 		return errors.New("invalid rate_limit_5h")
@@ -147,6 +167,34 @@ func (h *APIKeyHandler) List(c *gin.Context) {
 	response.Paginated(c, out, result.Total, page, pageSize)
 }
 
+// FilterOptions handles listing API key options for usage log filtering,
+// including soft-deleted keys that still have historical usage logs.
+// GET /api/v1/keys/filter-options
+func (h *APIKeyHandler) FilterOptions(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+
+	options, err := h.apiKeyService.ListUsageFilterOptions(c.Request.Context(), subject.UserID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	out := make([]dto.APIKeyFilterOption, 0, len(options))
+	for i := range options {
+		out = append(out, dto.APIKeyFilterOption{
+			ID:      options[i].ID,
+			Name:    options[i].Name,
+			Status:  options[i].Status,
+			Deleted: options[i].Deleted,
+		})
+	}
+	response.Success(c, out)
+}
+
 // GetByID handles getting a single API key
 // GET /api/v1/api-keys/:id
 func (h *APIKeyHandler) GetByID(c *gin.Context) {
@@ -202,6 +250,7 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 		CustomKey:     req.CustomKey,
 		IPWhitelist:   req.IPWhitelist,
 		IPBlacklist:   req.IPBlacklist,
+		QuotaEnabled:  req.QuotaEnabled,
 		ExpiresInDays: req.ExpiresInDays,
 	}
 	if req.Quota != nil {
@@ -247,13 +296,19 @@ func (h *APIKeyHandler) Update(c *gin.Context) {
 		return
 	}
 	if err := validateAPIKeyUpdateRequest(req); err != nil {
-		response.BadRequest(c, "Invalid request: numeric limits must be finite and non-negative")
+		if strings.Contains(err.Error(), "quota_delta") || strings.Contains(err.Error(), "quota_enabled") {
+			response.BadRequest(c, "Invalid request: "+err.Error())
+		} else {
+			response.BadRequest(c, "Invalid request: numeric limits must be finite and non-negative")
+		}
 		return
 	}
 
 	svcReq := service.UpdateAPIKeyRequest{
 		IPWhitelist:         req.IPWhitelist,
 		IPBlacklist:         req.IPBlacklist,
+		QuotaEnabled:        req.QuotaEnabled,
+		QuotaDelta:          req.QuotaDelta,
 		Quota:               req.Quota,
 		ResetQuota:          req.ResetQuota,
 		RateLimit5h:         req.RateLimit5h,

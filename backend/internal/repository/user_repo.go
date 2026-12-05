@@ -218,6 +218,11 @@ func (r *userRepository) GetByID(ctx context.Context, id int64) (*service.User, 
 	if v, ok := groups[id]; ok {
 		out.AllowedGroups = v
 	}
+	allocated, err := r.loadAllocatedQuota(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out.AllocatedQuota = allocated
 	return out, nil
 }
 
@@ -235,6 +240,11 @@ func (r *userRepository) GetByIDIncludeDeleted(ctx context.Context, id int64) (*
 	if v, ok := groups[id]; ok {
 		out.AllowedGroups = v
 	}
+	allocated, err := r.loadAllocatedQuota(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out.AllocatedQuota = allocated
 	return out, nil
 }
 
@@ -262,7 +272,58 @@ func (r *userRepository) GetByEmail(ctx context.Context, email string) (*service
 	if v, ok := groups[m.ID]; ok {
 		out.AllowedGroups = v
 	}
+	allocated, err := r.loadAllocatedQuota(ctx, m.ID)
+	if err != nil {
+		return nil, err
+	}
+	out.AllocatedQuota = allocated
 	return out, nil
+}
+
+const (
+	userAllocatedQuotaSQL = `
+		SELECT COALESCE(SUM(CASE WHEN quota > quota_used THEN quota - quota_used ELSE 0 END), 0)
+		FROM api_keys
+		WHERE user_id = $1 AND deleted_at IS NULL AND (quota_enabled = TRUE OR quota > 0)
+	`
+	userAllocatedQuotaExcludingKeySQL = `
+		SELECT COALESCE(SUM(CASE WHEN quota > quota_used THEN quota - quota_used ELSE 0 END), 0)
+		FROM api_keys
+		WHERE user_id = $1 AND id <> $2 AND deleted_at IS NULL AND (quota_enabled = TRUE OR quota > 0)
+	`
+)
+
+func (r *userRepository) loadAllocatedQuota(ctx context.Context, userID int64) (float64, error) {
+	return queryUserAllocatedQuota(ctx, txAwareSQLExecutor(ctx, r.sql, r.client), userID)
+}
+
+func queryUserAllocatedQuota(ctx context.Context, exec sqlQueryer, userID int64) (float64, error) {
+	if exec == nil || userID <= 0 {
+		return 0, nil
+	}
+	var allocated float64
+	if err := scanSingleRow(ctx, exec, userAllocatedQuotaSQL, []any{userID}, &allocated); err != nil {
+		return 0, err
+	}
+	return service.QuantizeUsageBillingAmount(allocated), nil
+}
+
+func queryUserAllocatedQuotaExcludingKey(ctx context.Context, exec sqlQueryer, userID, excludeKeyID int64) (float64, error) {
+	if exec == nil || userID <= 0 {
+		return 0, nil
+	}
+	var allocated float64
+	if err := scanSingleRow(ctx, exec, userAllocatedQuotaExcludingKeySQL, []any{userID, excludeKeyID}, &allocated); err != nil {
+		return 0, err
+	}
+	return service.QuantizeUsageBillingAmount(allocated), nil
+}
+
+func entClientSQLExecutor(client *dbent.Client, fallback sqlExecutor) sqlQueryExecutor {
+	if exec := sqlExecutorFromEntClient(client); exec != nil {
+		return exec
+	}
+	return fallback
 }
 
 func (r *userRepository) Update(ctx context.Context, userIn *service.User, fields service.UserUpdateFields) error {
