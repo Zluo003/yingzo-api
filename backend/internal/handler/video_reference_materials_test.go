@@ -64,7 +64,7 @@ func TestKlingV4ReferenceVideoSizeLimit(t *testing.T) {
 				h := referenceMaterialTestHandler(t)
 				h.agentHandler.db = db
 				id := uuid.New()
-				mock.ExpectQuery("SELECT metadata,size_bytes FROM temporary_assets").
+				mock.ExpectQuery("UPDATE temporary_assets").
 					WithArgs(int64(10), int64(100), int64(20), id).
 					WillReturnRows(sqlmock.NewRows([]string{"metadata", "size_bytes"}).AddRow([]byte(`{"duration_seconds":3}`), tc.size))
 				raw := map[string]any{"model": tc.model, "content": []any{map[string]any{"type": "video_url", "video_url": map[string]any{"url": "http://localhost:8080/media/" + id.String() + "/ref.mp4"}}}}

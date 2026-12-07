@@ -2,6 +2,8 @@ package handler
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -9,9 +11,11 @@ import (
 	"net/textproto"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -53,6 +57,75 @@ func TestVideoHandlerPassesIdempotencyKeyAndRejectsChangedPayload(t *testing.T) 
 	conflict := call(`{"model":"invalid","prompt":"changed","duration":8,"resolution":"720p"}`)
 	require.Equal(t, http.StatusConflict, conflict.Code)
 	require.Contains(t, conflict.Body.String(), "IDEMPOTENCY_KEY_CONFLICT")
+}
+
+func TestVideoHandlerReplaysSucceededIdempotencyAfterReferenceAssetDeleted(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousCoordinator := service.DefaultIdempotencyCoordinator()
+	coordinator := service.NewIdempotencyCoordinator(newUserMemoryIdempotencyRepoStub(), service.DefaultIdempotencyConfig())
+	service.SetDefaultIdempotencyCoordinator(coordinator)
+	t.Cleanup(func() { service.SetDefaultIdempotencyCoordinator(previousCoordinator) })
+
+	assetID := uuid.New()
+	rawBody := `{"model":"seedance-2.0","prompt":"a cat","content":[{"type":"image_url","role":"first_frame","image_url":{"url":"http://localhost:8080/media/` + assetID.String() + `/asset.jpg"}}]}`
+	groupID := int64(20)
+	apiKey := &service.APIKey{
+		ID:      10,
+		UserID:  100,
+		GroupID: &groupID,
+		User:    &service.User{ID: 100},
+		Group:   &service.Group{ID: groupID, Platform: service.PlatformVideo},
+	}
+	_, err := coordinator.Execute(context.Background(), service.IdempotencyExecuteOptions{
+		Scope:          "openai.videos.create.api_key:10",
+		ActorScope:     "api_key:10",
+		Method:         http.MethodPost,
+		Route:          "/v1/videos",
+		IdempotencyKey: "accepted-video-key",
+		Payload: map[string]string{
+			"request_sha256":   service.HashUsageRequestPayload([]byte(rawBody)),
+			"video_channel_id": "",
+		},
+		TTL: service.DefaultWriteIdempotencyTTL(),
+	}, func(context.Context) (any, error) {
+		return &service.VideoResponse{ID: "video_replayed_123", Status: service.VideoTaskStatusCompleted}, nil
+	})
+	require.NoError(t, err)
+
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	videoService := service.NewVideoService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler := NewVideoHandler(videoService, &AgentHandler{db: db, dataDir: t.TempDir()})
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(servermiddleware.ContextKeyAPIKey), apiKey)
+		c.Next()
+	})
+	router.POST("/v1/videos", handler.Create)
+
+	// 已成功入库的幂等重放必须跳过参考素材查库，即使素材已被终态释放仍返回 200 重放响应。
+	replayReq := httptest.NewRequest(http.MethodPost, "http://localhost:8080/v1/videos", bytes.NewBufferString(rawBody))
+	replayReq.Header.Set("Content-Type", "application/json")
+	replayReq.Header.Set("Idempotency-Key", "accepted-video-key")
+	replayRec := httptest.NewRecorder()
+	router.ServeHTTP(replayRec, replayReq)
+	require.Equal(t, http.StatusOK, replayRec.Code, replayRec.Body.String())
+	require.Equal(t, "true", replayRec.Header().Get("X-Idempotency-Replayed"))
+	require.Contains(t, replayRec.Body.String(), "video_replayed_123")
+
+	// 全新幂等键仍正常校验参考素材，已删除素材返回 400 reference_material_unavailable。
+	mock.ExpectQuery("UPDATE temporary_assets").
+		WithArgs(apiKey.ID, apiKey.UserID, groupID, assetID).
+		WillReturnError(sql.ErrNoRows)
+	freshReq := httptest.NewRequest(http.MethodPost, "http://localhost:8080/v1/videos", bytes.NewBufferString(rawBody))
+	freshReq.Header.Set("Content-Type", "application/json")
+	freshReq.Header.Set("Idempotency-Key", "fresh-video-key")
+	freshRec := httptest.NewRecorder()
+	router.ServeHTTP(freshRec, freshReq)
+	require.Equal(t, http.StatusBadRequest, freshRec.Code, freshRec.Body.String())
+	require.Contains(t, freshRec.Body.String(), "reference_material_unavailable")
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestRewriteMultipartVideoAttachmentsPreservesContentOrder(t *testing.T) {

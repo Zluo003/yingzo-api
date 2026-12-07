@@ -1374,6 +1374,7 @@ func (h *AgentHandler) storeTemporaryAssetPart(c *gin.Context, key *service.APIK
 }
 
 func (h *AgentHandler) ServeTemporaryAsset(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	var backend, file, name, ct string
 	var size int64
 	var expires time.Time
@@ -1389,6 +1390,7 @@ func (h *AgentHandler) ServeTemporaryAsset(c *gin.Context) {
 }
 
 func (h *AgentHandler) ServeCleanTemporaryAsset(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.Status(http.StatusNotFound)

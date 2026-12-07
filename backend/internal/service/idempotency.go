@@ -437,6 +437,22 @@ func (c *IdempotencyCoordinator) Execute(
 	return &IdempotencyExecuteResult{Data: data}, nil
 }
 
+// HasSettledOrInFlight 检查指定 scope 与幂等键是否已有未过期的 succeeded 或 processing 记录。
+func (c *IdempotencyCoordinator) HasSettledOrInFlight(ctx context.Context, scope, rawKey string) bool {
+	if c == nil || c.repo == nil || strings.TrimSpace(scope) == "" {
+		return false
+	}
+	key, err := NormalizeIdempotencyKey(rawKey)
+	if err != nil || key == "" {
+		return false
+	}
+	existing, err := c.repo.GetByScopeAndKeyHash(ctx, scope, HashIdempotencyKey(key))
+	if err != nil || existing == nil || !existing.ExpiresAt.After(time.Now()) {
+		return false
+	}
+	return existing.Status == IdempotencyStatusSucceeded || existing.Status == IdempotencyStatusProcessing
+}
+
 func (c *IdempotencyCoordinator) conflictWithRetryAfter(base *infraerrors.ApplicationError, lockedUntil *time.Time, now time.Time) error {
 	if lockedUntil == nil {
 		return base

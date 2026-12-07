@@ -334,7 +334,9 @@ func parsePlatformReferenceMaterialURL(rawURL string, ownHosts map[string]bool, 
 // 查询按 API Key、用户与分组收窄，与素材解析接口的凭据隔离保持一致：参考时长
 // 参与计费，不能从别的凭据上传的素材上取。
 func (h *VideoHandler) platformReferenceMaterialDuration(ctx context.Context, apiKey *service.APIKey, ref platformReferenceMaterialRef, maxVideoBytes int64) (float64, bool, error) {
-	const selection = `SELECT metadata,size_bytes FROM temporary_assets
+	const selection = `UPDATE temporary_assets
+		SET lease_until=GREATEST(COALESCE(lease_until,NOW()),NOW()+INTERVAL '10 minutes'),
+			last_accessed_at=NOW()
 		WHERE api_key_id=$1 AND user_id=$2 AND group_id IS NOT DISTINCT FROM $3
 			AND deleted_at IS NULL AND GREATEST(expires_at,lease_until)>NOW() AND `
 	if apiKey == nil {
@@ -343,9 +345,9 @@ func (h *VideoHandler) platformReferenceMaterialDuration(ctx context.Context, ap
 	}
 	var row *sql.Row
 	if ref.byID != uuid.Nil {
-		row = h.agentHandler.db.QueryRowContext(ctx, selection+`id=$4`, apiKey.ID, apiKey.UserID, apiKey.GroupID, ref.byID)
+		row = h.agentHandler.db.QueryRowContext(ctx, selection+`id=$4 RETURNING metadata,size_bytes`, apiKey.ID, apiKey.UserID, apiKey.GroupID, ref.byID)
 	} else {
-		row = h.agentHandler.db.QueryRowContext(ctx, selection+`public_token_hash=$4`, apiKey.ID, apiKey.UserID, apiKey.GroupID, hashToken(ref.byToken))
+		row = h.agentHandler.db.QueryRowContext(ctx, selection+`public_token_hash=$4 RETURNING metadata,size_bytes`, apiKey.ID, apiKey.UserID, apiKey.GroupID, hashToken(ref.byToken))
 	}
 	var metadata []byte
 	var sizeBytes int64

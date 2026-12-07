@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/google/uuid"
 	_ "github.com/lib/pq"
@@ -351,4 +352,61 @@ func TestReleaseTaskReferenceAssetsSkipsLocalBackend(t *testing.T) {
 	})
 	require.Empty(t, store.deletes)
 	require.Empty(t, store.uploads)
+}
+
+func TestReleaseOwnedTaskReferenceAssetsWaitsForLastActiveTask(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	store := &releaseRecordingStore{}
+	publisher := releaseTestPublisher(t, db, "s3", store)
+	ctx := context.Background()
+	groupID := int64(20)
+	apiKey := &APIKey{ID: 10, UserID: 100, GroupID: &groupID}
+	assetID := uuid.New()
+	storageKey := "model-assets/" + assetID.String()
+	content := []VideoContent{
+		{Type: "image_url", ImageURL: &VideoContentURL{URL: "https://api.example.com/media/" + assetID.String() + "/asset.jpg"}},
+	}
+
+	publisher.AcquireTaskReferenceAssets(ctx, "task-1", apiKey, content)
+	publisher.AcquireTaskReferenceAssets(ctx, "task-2", apiKey, content)
+
+	// task-1 先终态时，task-2 仍在引用该素材：不得查库或删除对象存储副本。
+	publisher.ReleaseOwnedTaskReferenceAssets(ctx, "task-1", apiKey, content)
+	require.Empty(t, store.deletes)
+	require.Len(t, publisher.activeTaskRefs, 1)
+
+	// task-2 也到达终态后，引用归零，立即删除对象存储副本并软删数据库行。
+	mock.ExpectQuery("SELECT id, storage_backend, storage_key FROM temporary_assets").
+		WithArgs(assetID, apiKey.ID, apiKey.UserID, groupID).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "storage_backend", "storage_key"}).AddRow(assetID, "s3", storageKey))
+	mock.ExpectExec("UPDATE temporary_assets SET deleted_at = NOW\\(\\)").
+		WithArgs(assetID).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	publisher.ReleaseOwnedTaskReferenceAssets(ctx, "task-2", apiKey, content)
+	require.Equal(t, []string{storageKey}, store.deletes)
+	require.Empty(t, publisher.activeTaskRefs)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestReleaseOwnedTaskReferenceAssetsClearsLocalTracking(t *testing.T) {
+	db, err := sql.Open("postgres", "postgres://unused:unused@127.0.0.1:1/unused?sslmode=disable")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	store := &releaseRecordingStore{}
+	publisher := releaseTestPublisher(t, db, "local", store)
+	ctx := context.Background()
+	groupID := int64(20)
+	apiKey := &APIKey{ID: 10, UserID: 100, GroupID: &groupID}
+	content := []VideoContent{
+		{Type: "image_url", ImageURL: &VideoContentURL{URL: "https://api.example.com/media/" + uuid.New().String() + "/asset.jpg"}},
+	}
+
+	publisher.AcquireTaskReferenceAssets(ctx, "task-local", apiKey, content)
+	require.Len(t, publisher.activeTaskRefs, 1)
+	publisher.ReleaseOwnedTaskReferenceAssets(ctx, "task-local", apiKey, content)
+	require.Empty(t, publisher.activeTaskRefs)
+	require.Empty(t, store.deletes)
 }

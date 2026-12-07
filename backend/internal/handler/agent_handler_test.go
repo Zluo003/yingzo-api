@@ -313,13 +313,16 @@ func TestTemporaryAssetUploadServeRangeHeadAndExpiry(t *testing.T) {
 
 	rangeResponse := serve(http.MethodGet, false)
 	require.Equal(t, http.StatusPartialContent, rangeResponse.Code)
+	require.Equal(t, "no-store", rangeResponse.Header().Get("Cache-Control"))
 	require.Equal(t, png[1:4], rangeResponse.Body.Bytes())
 	headResponse := serve(http.MethodHead, false)
 	require.Equal(t, http.StatusOK, headResponse.Code)
+	require.Equal(t, "no-store", headResponse.Header().Get("Cache-Control"))
 	require.Empty(t, headResponse.Body.Bytes())
 	require.Equal(t, strconv.Itoa(len(png)), headResponse.Header().Get("Content-Length"))
 	expiredResponse := serve(http.MethodGet, true)
 	require.Equal(t, http.StatusNotFound, expiredResponse.Code)
+	require.Equal(t, "no-store", expiredResponse.Header().Get("Cache-Control"))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -391,7 +394,31 @@ func TestTemporaryAssetUnknownTokenReturnsOpaqueNotFound(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/temporary-assets/"+guessedToken, nil))
 	require.Equal(t, http.StatusNotFound, w.Code)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 	require.Empty(t, w.Body.String())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestServeTemporaryAssetSetsNoStoreOnSuccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h, mock := newAgentHandlerMock(t)
+	png := onePixelPNG(t)
+	assetPath := filepath.Join(h.dataDir, "tok-asset")
+	require.NoError(t, os.WriteFile(assetPath, png, 0600))
+	const token = "valid-public-token"
+	mock.ExpectQuery("SELECT storage_backend,storage_key,original_filename,mime_type,size_bytes,").
+		WithArgs(hashToken(token)).
+		WillReturnRows(sqlmock.NewRows([]string{"storage_backend", "storage_key", "original_filename", "mime_type", "size_bytes", "expires_at"}).
+			AddRow("local", assetPath, "pixel.png", "image/png", len(png), time.Now().Add(time.Hour)))
+	mock.ExpectExec("UPDATE temporary_assets SET last_accessed_at").
+		WithArgs(hashToken(token)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	r := gin.New()
+	r.HEAD("/temporary-assets/:token", h.ServeTemporaryAsset)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodHead, "/temporary-assets/"+token, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -450,6 +477,7 @@ func TestTemporaryAssetS3UploadAndRange(t *testing.T) {
 	getRequest.Header.Set("Range", "bytes=4-7")
 	r.ServeHTTP(get, getRequest)
 	require.Equal(t, http.StatusPartialContent, get.Code)
+	require.Equal(t, "no-store", get.Header().Get("Cache-Control"))
 	require.Equal(t, png[4:8], get.Body.Bytes())
 	require.NoError(t, mock.ExpectationsWereMet())
 }

@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
@@ -78,6 +79,8 @@ type TemporaryAssetPublisher struct {
 	videoHTTPClient        *http.Client
 	maxGeneratedVideoBytes int64
 	allowPrivateVideoURLs  bool
+	refMu                  sync.Mutex
+	activeTaskRefs         map[string]map[string]struct{}
 }
 
 func NewTemporaryAssetPublisher(db *sql.DB, fileStorage *FileStorageService) *TemporaryAssetPublisher {
@@ -590,6 +593,55 @@ type ReferenceAssetReleaser interface {
 	ReleaseTaskReferenceAssets(ctx context.Context, apiKey *APIKey, content []VideoContent)
 }
 
+// TaskReferenceAssetTracker 跟踪进行中任务持有的参考素材，避免并发共享同一素材时提前释放。
+type TaskReferenceAssetTracker interface {
+	AcquireTaskReferenceAssets(ctx context.Context, taskID string, apiKey *APIKey, content []VideoContent)
+	ReleaseOwnedTaskReferenceAssets(ctx context.Context, taskID string, apiKey *APIKey, content []VideoContent)
+}
+
+func taskReferenceAssetKey(apiKey *APIKey, ref TemporaryAssetRef) string {
+	group := "nil"
+	if apiKey.GroupID != nil {
+		group = fmt.Sprintf("%d", *apiKey.GroupID)
+	}
+	if ref.ID != uuid.Nil {
+		return fmt.Sprintf("%d:%d:%s:id:%s", apiKey.ID, apiKey.UserID, group, ref.ID.String())
+	}
+	return fmt.Sprintf("%d:%d:%s:token:%s", apiKey.ID, apiKey.UserID, group, generatedAssetHashToken(ref.Token))
+}
+
+// AcquireTaskReferenceAssets 登记进行中任务引用的参考素材，防止共享同一素材的兄弟任务终态时提前删除。
+func (p *TemporaryAssetPublisher) AcquireTaskReferenceAssets(ctx context.Context, taskID string, apiKey *APIKey, content []VideoContent) {
+	taskID = strings.TrimSpace(taskID)
+	if p == nil || apiKey == nil || taskID == "" || len(content) == 0 {
+		return
+	}
+	var s3Cfg BackupS3Config
+	if p.fileStorage != nil {
+		if cfg, _, err := p.fileStorage.loadEffectiveConfig(ctx); err == nil {
+			s3Cfg = cfg.S3
+		}
+	}
+	refs := collectTemporaryAssetRefs(content, s3Cfg)
+	if len(refs) == 0 {
+		return
+	}
+	p.refMu.Lock()
+	defer p.refMu.Unlock()
+	if p.activeTaskRefs == nil {
+		p.activeTaskRefs = make(map[string]map[string]struct{})
+	}
+	for _, ref := range refs {
+		key := taskReferenceAssetKey(apiKey, ref)
+		holders := p.activeTaskRefs[key]
+		if holders == nil {
+			holders = make(map[string]struct{})
+			p.activeTaskRefs[key] = holders
+		}
+		holders[taskID] = struct{}{}
+	}
+}
+
 // locateReferenceAssetQuery 找到一条属于该凭据的有效参考素材及其存储位置。purpose
 // 固定为 reference：任务终态清理绝不触碰生成产物。前缀占位符为 $1（ID 或 token hash）。
 const locateReferenceAssetQuery = `
@@ -600,23 +652,53 @@ const locateReferenceAssetQuery = `
 
 // ReleaseTaskReferenceAssets 在任务终态后删除该任务引用的参考素材（仅 S3 后端）。
 //
-// S3 模式下参考素材只是把文件递给上游的载体：任务成功或失败后都不会再被读取，立即
-// 删除对象存储副本与本地缓存，不等保留时长到期。本地磁盘后端保持原有的到期清理逻辑，
-// 不做即时删除。best-effort：单条失败只记日志，不影响任务结果。
+// S3 模式下参考素材只是把文件递给上游的载体：任务成功或失败后都不会再被读取，在没有
+// 其他活跃任务继续持有同一素材时立即删除对象存储副本与本地缓存，不等保留时长到期。
+// 本地磁盘后端保持原有的到期清理逻辑，不做即时删除。best-effort：单条失败只记日志，
+// 不影响任务结果。
 func (p *TemporaryAssetPublisher) ReleaseTaskReferenceAssets(ctx context.Context, apiKey *APIKey, content []VideoContent) {
-	if p == nil || p.db == nil || p.fileStorage == nil || apiKey == nil || len(content) == 0 {
+	p.ReleaseOwnedTaskReferenceAssets(ctx, "", apiKey, content)
+}
+
+// ReleaseOwnedTaskReferenceAssets 解除指定任务对参考素材的持有，仅在无其他活跃任务引用
+// 且处于 S3 后端时执行物理删除与软删除。无论当前后端或配置读取结果如何，都会先清理内存持有记录。
+func (p *TemporaryAssetPublisher) ReleaseOwnedTaskReferenceAssets(ctx context.Context, taskID string, apiKey *APIKey, content []VideoContent) {
+	if p == nil || apiKey == nil || len(content) == 0 {
 		return
 	}
-	cfg, _, err := p.fileStorage.loadEffectiveConfig(ctx)
-	if err != nil {
-		slog.Warn("release task reference assets: load config failed", "error", err)
-		return
-	}
-	if cfg.Backend != "s3" {
-		return
+	taskID = strings.TrimSpace(taskID)
+	var (
+		cfg    FileStorageConfig
+		cfgErr error
+	)
+	if p.fileStorage != nil {
+		cfg, _, cfgErr = p.fileStorage.loadEffectiveConfig(ctx)
+		if cfgErr != nil {
+			slog.Warn("release task reference assets: load config failed", "error", cfgErr)
+		}
 	}
 	refs := collectTemporaryAssetRefs(content, cfg.S3)
 	if len(refs) == 0 {
+		return
+	}
+	var releasable []TemporaryAssetRef
+	p.refMu.Lock()
+	for _, ref := range refs {
+		key := taskReferenceAssetKey(apiKey, ref)
+		holders := p.activeTaskRefs[key]
+		if taskID != "" && holders != nil {
+			delete(holders, taskID)
+			if len(holders) == 0 {
+				delete(p.activeTaskRefs, key)
+				holders = nil
+			}
+		}
+		if len(holders) == 0 {
+			releasable = append(releasable, ref)
+		}
+	}
+	p.refMu.Unlock()
+	if p.db == nil || p.fileStorage == nil || cfgErr != nil || cfg.Backend != "s3" || len(releasable) == 0 {
 		return
 	}
 	store, err := p.fileStorage.storeForConfig(ctx, cfg.S3)
@@ -627,7 +709,7 @@ func (p *TemporaryAssetPublisher) ReleaseTaskReferenceAssets(ctx context.Context
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	released := 0
-	for _, ref := range refs {
+	for _, ref := range releasable {
 		if p.releaseReferenceAsset(ctx, store, apiKey, ref) {
 			released++
 		}
