@@ -245,11 +245,6 @@ func agentCatalogModel(entry service.AgentModelCatalogEntry, config *service.Age
 		// 搭配至少一张图或一段视频，因此对每个模型显式声明为 false，而不是靠
 		// 字段缺失让客户端自己猜。
 		capabilities["supports_audio_only_reference"] = service.SupportsAudioOnlyReference(entry.ID)
-		if entry.ID == service.VideoModelHappyWan {
-			// 当前仅经 xingguang 渠道提供 happywan，上游统一接口只有无角色 images[] 数组，
-			// 不区分首帧/尾帧；显式声明仅开放参考生视频模式，避免客户端对单图默认走首帧而命中 503。
-			capabilities["reference_modes"] = []string{"reference"}
-		}
 		capabilities["cancellation"] = []string{"remoteJob"}
 	}
 

@@ -15,6 +15,7 @@ var newtokenOfficialModels = map[string]string{
 	VideoModelSeedance20Mini:  "doubao-seedance-2-0-mini-260615",
 	VideoModelSeedance25:      "doubao-seedance-2-5-260628",
 	VideoModelSeedance25Flash: "doubao-seedance-2-5-flash-261115",
+	VideoModelHappyWan:        "happywan",
 }
 
 func (n newtokenOfficialVideoProviderAdapter) Provider() string { return videoProviderNewtokenOfficial }
@@ -49,7 +50,11 @@ func (n newtokenOfficialVideoProviderAdapter) CompatibleRequest(r *normalizedVid
 		return false
 	}
 	if stats.FirstFrameCount > 1 || stats.LastFrameCount > 1 ||
-		(stats.FirstFrameCount+stats.LastFrameCount > 0 && (stats.ImageCount > 2 || stats.VideoCount > 0)) {
+		(stats.LastFrameCount > 0 && stats.FirstFrameCount == 0) ||
+		(stats.FirstFrameCount+stats.LastFrameCount > 0 && (stats.ImageCount > 2 || stats.VideoCount > 0 || stats.AudioCount > 0)) {
+		return false
+	}
+	if spec.AudioNeedsVisual && stats.AudioCount > 0 && stats.ImageCount+stats.VideoCount == 0 {
 		return false
 	}
 	for _, item := range r.Content {
@@ -149,13 +154,21 @@ func (n newtokenOfficialVideoProviderAdapter) BuildCreateBody(r *normalizedVideo
 	if r.SafetyIdentifier != "" {
 		body["safety_identifier"] = r.SafetyIdentifier
 	}
-	for _, field := range []string{"seed", "watermark", "return_last_frame", "priority", "execution_expires_after", "tools", "draft", "omni_reference_task_type"} {
-		if value, provided := r.Raw[field]; provided {
-			body[field] = value
+	if IsSeedanceModel(r.Model) {
+		for _, field := range []string{"seed", "watermark", "return_last_frame", "priority", "execution_expires_after", "tools", "draft", "omni_reference_task_type"} {
+			if value, provided := r.Raw[field]; provided {
+				body[field] = value
+			}
 		}
-	}
-	if r.Raw["omni_reference_task_type"] == "edit" {
-		body["duration"] = -1
+		if r.Raw["omni_reference_task_type"] == "edit" {
+			body["duration"] = -1
+		}
+	} else {
+		for _, field := range []string{"seed", "watermark"} {
+			if value, provided := r.Raw[field]; provided {
+				body[field] = value
+			}
+		}
 	}
 	return body
 }

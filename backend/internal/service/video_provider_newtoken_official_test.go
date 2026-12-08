@@ -35,6 +35,7 @@ func TestNewtokenOfficialModelsAndAccountConfiguration(t *testing.T) {
 		{VideoModelSeedance20Mini, "doubao-seedance-2-0-mini-260615", []string{"480p", "720p"}},
 		{VideoModelSeedance25, "doubao-seedance-2-5-260628", []string{"480p", "720p", "1080p", "4K"}},
 		{VideoModelSeedance25Flash, "doubao-seedance-2-5-flash-261115", []string{"480p", "720p"}},
+		{VideoModelHappyWan, "happywan", []string{"480p", "720p", "1080p"}},
 	} {
 		for _, resolution := range tc.resolutions {
 			r := &normalizedVideoRequest{Model: tc.model, Resolution: resolution, Prompt: "move", GeneratedSeconds: 4}
@@ -43,8 +44,10 @@ func TestNewtokenOfficialModelsAndAccountConfiguration(t *testing.T) {
 		}
 	}
 	require.False(t, a.Compatible(VideoModelSeedance20Mini, "1080p"))
+	require.False(t, a.Compatible(VideoModelHappyWan, "4K"))
 	require.False(t, a.Compatible(VideoModelGrokImagineVideo15, "720p"))
 	require.False(t, newtokenVideoProviderAdapter{}.Compatible(VideoModelSeedance20Mini, "720p"))
+	require.False(t, newtokenVideoProviderAdapter{}.Compatible(VideoModelHappyWan, "720p"))
 	extra, err := NormalizeVideoProviderExtra(PlatformVideo, map[string]any{
 		"video_provider": "newtoken_official", "base_url": "https://custom.example", "api_path": "/custom/tasks", "poll_interval_ms": 7000,
 		VideoModelResolutionsExtraKey:  map[string]any{VideoModelSeedance20Mini: []any{"720p"}},
@@ -203,4 +206,148 @@ func TestNewtokenOfficialHTTPLifecycle(t *testing.T) {
 	require.Equal(t, VideoTaskStatusFailed, failed.Status)
 	require.NotNil(t, failed.Failure)
 	require.Contains(t, string(failed.Failure.Body), "blocked upstream")
+}
+
+// 对应 https://doc.newtoken.club/api-docs/happywan.html：
+// 验证 newtoken_official 对 happywan 的创建载荷、首尾帧/多模态参考调度路由、
+// model_mapping 覆写（如 happywan-prime）以及 Doubao 异步轮询响应解析。
+func TestNewtokenOfficialHappyWanPayloadModesAndLifecycle(t *testing.T) {
+	a := videoProviderAdapterByName(videoProviderNewtokenOfficial)
+
+	// 2–45s、480p/720p/1080p、六种画幅与多模态参考均合法；不透传 Seedance 专属字段。
+	r := officialRequest(t, `{
+		"model":"happywan",
+		"duration":10,
+		"resolution":"720p",
+		"ratio":"16:9",
+		"generate_audio":true,
+		"seed":7,
+		"draft":true,
+		"omni_reference_task_type":"reference",
+		"content":[
+			{"type":"text","text":"A cinematic coastal scene at sunrise, smooth camera movement"},
+			{"type":"image_url","role":"reference_image","image_url":{"url":"https://example.com/reference.jpg"}},
+			{"type":"video_url","video_url":{"url":"https://example.com/reference.mp4"}},
+			{"type":"audio_url","audio_url":{"url":"https://example.com/voice.mp3"}}
+		]
+	}`)
+	require.True(t, a.CompatibleRequest(r))
+	body := a.BuildCreateBody(r, a.UpstreamModel(nil, r))
+	require.Equal(t, "happywan", body["model"])
+	require.Equal(t, 10, body["duration"])
+	require.Equal(t, "720p", body["resolution"])
+	require.Equal(t, "16:9", body["ratio"])
+	require.Equal(t, true, body["generate_audio"])
+	require.Equal(t, float64(7), body["seed"])
+	require.NotContains(t, body, "prompt")
+	require.NotContains(t, body, "draft")
+	require.NotContains(t, body, "omni_reference_task_type")
+	content, ok := body["content"].([]map[string]any)
+	require.True(t, ok)
+	require.Len(t, content, 4)
+	require.Equal(t, map[string]any{"type": "text", "text": "A cinematic coastal scene at sunrise, smooth camera movement"}, content[0])
+	require.Equal(t, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://example.com/reference.jpg"}, "role": "reference_image"}, content[1])
+	require.Equal(t, map[string]any{"type": "video_url", "video_url": map[string]any{"url": "https://example.com/reference.mp4"}, "role": "reference_video"}, content[2])
+	require.Equal(t, map[string]any{"type": "audio_url", "audio_url": map[string]any{"url": "https://example.com/voice.mp3"}, "role": "reference_audio"}, content[3])
+
+	// 2s 下限与 45s 上限均通过；首帧/首尾帧在 newtoken_official 可路由、在 xingguang 拒绝。
+	for _, seconds := range []int{2, 45} {
+		edge, err := normalizeVideoCreateRequest(&VideoCreateRequest{
+			Model: VideoModelHappyWan, Prompt: "edge duration", Duration: float64(seconds), Resolution: VideoResolution1080P, Ratio: "21:9",
+		})
+		require.NoError(t, err)
+		require.True(t, a.CompatibleRequest(edge))
+	}
+	firstLast := officialRequest(t, `{
+		"model":"happywan","prompt":"smooth transition","duration":8,"resolution":"1080p","ratio":"16:9",
+		"content":[
+			{"type":"image_url","role":"first_frame","image_url":{"url":"https://example.com/first.jpg"}},
+			{"type":"image_url","role":"last_frame","image_url":{"url":"https://example.com/last.jpg"}}
+		]
+	}`)
+	require.True(t, a.CompatibleRequest(firstLast))
+	require.False(t, videoProviderAdapterByName(videoProviderXingguang).CompatibleRequest(firstLast))
+
+	// 双上游调度：高优先级 xingguang 不支持首尾帧，应自动落到低优先级 newtoken_official。
+	const groupID int64 = 33
+	xingAccount := Account{
+		ID: 301, Name: "xing-hw", Platform: PlatformVideo, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Priority: 1,
+		Credentials: map[string]any{"api_key": "sk-xing", "model_mapping": map[string]any{VideoModelHappyWan: "happywan"}},
+		Extra:       map[string]any{VideoProviderExtraKey: videoProviderXingguang},
+	}
+	ntAccount := Account{
+		ID: 302, Name: "nt-hw", Platform: PlatformVideo, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Priority: 2,
+		Credentials: map[string]any{"api_key": "sk-nt", "model_mapping": map[string]any{VideoModelHappyWan: "happywan-prime"}},
+		Extra:       map[string]any{VideoProviderExtraKey: videoProviderNewtokenOfficial},
+	}
+	schedSvc := NewVideoService(
+		&videoAccountRepoStub{accounts: []Account{xingAccount, ntAccount}},
+		newVideoTaskMemoryRepo(),
+		&videoPricingMemoryRepo{rule: &VideoGroupPricingRule{
+			GroupID: groupID, ModelCode: VideoModelHappyWan, Resolution: VideoResolution1080P, CreditsPerSecond: 1.2, Enabled: true,
+		}},
+		&videoUsageLogRepoStub{}, &videoUsageBillingRepoStub{},
+		nil, nil, nil, nil, nil, nil, nil, nil, nil,
+	)
+	chosen, err := schedSvc.selectAccountForRequest(context.Background(), groupID, firstLast, false)
+	require.NoError(t, err)
+	require.Equal(t, int64(302), chosen.ID, "首尾帧请求必须自动跳过 xingguang 落到 newtoken_official")
+	require.Equal(t, "happywan-prime", a.UpstreamModel(chosen, firstLast))
+
+	// 端到端 HTTP 生命周期：POST /api/v3/contents/generations/tasks → GET 轮询 → succeeded 读取 content.video_url。
+	polls := 0
+	var gotCreate map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		require.Equal(t, "Bearer sk-nt-hw", req.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == http.MethodPost && req.URL.Path == "/api/v3/contents/generations/tasks":
+			require.NoError(t, json.NewDecoder(req.Body).Decode(&gotCreate))
+			_, _ = w.Write([]byte(`{"id":"task_hw_1","status":"queued"}`))
+		case req.Method == http.MethodGet && req.URL.Path == "/api/v3/contents/generations/tasks/task_hw_1":
+			polls++
+			if polls == 1 {
+				_, _ = w.Write([]byte(`{"id":"task_hw_1","model":"happywan-prime","status":"running"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"task_hw_1","model":"happywan-prime","status":"succeeded","content":{"video_url":"https://cdn.example.com/result.mp4"},"usage":{"completion_tokens":324000,"total_tokens":324000}}`))
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	liveAccount := &Account{
+		ID: 78,
+		Extra: map[string]any{
+			VideoProviderExtraKey: videoProviderNewtokenOfficial,
+			"base_url":            server.URL,
+		},
+		Credentials: map[string]any{
+			"api_key":       "sk-nt-hw",
+			"model_mapping": map[string]any{VideoModelHappyWan: "happywan-prime"},
+		},
+	}
+	svc := &VideoService{}
+	upstreamModel := a.UpstreamModel(liveAccount, r)
+	created, err := svc.createUpstreamTask(context.Background(), liveAccount, a.BuildCreateBody(r, upstreamModel))
+	require.NoError(t, err)
+	require.Equal(t, "task_hw_1", created.ID)
+	require.Equal(t, "happywan-prime", gotCreate["model"])
+	require.Equal(t, "720p", gotCreate["resolution"])
+	require.Equal(t, float64(10), gotCreate["duration"])
+	require.Equal(t, "16:9", gotCreate["ratio"])
+
+	running, err := svc.pollUpstreamTask(context.Background(), liveAccount, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, VideoTaskStatusProcessing, running.Status)
+
+	completed, err := svc.pollUpstreamTask(context.Background(), liveAccount, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, VideoTaskStatusCompleted, completed.Status)
+	require.Equal(t, "https://cdn.example.com/result.mp4", completed.VideoURL)
+	usage, ok := completed.Payload["usage"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, float64(324000), usage["total_tokens"])
+	require.Empty(t, a.ResultAuthorization(liveAccount, upstreamModel))
 }

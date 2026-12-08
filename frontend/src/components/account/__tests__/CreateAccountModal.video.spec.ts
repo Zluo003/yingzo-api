@@ -188,7 +188,7 @@ describe('CreateAccountModal video mode', () => {
     expect(payload.credentials.model_mapping).toEqual({ 'magi-2': 'magi-2' })
   })
 
-  it('selects xingguang for happywan and saves its 480p/720p/1080p tiers and 2-45 second range', async () => {
+  it('offers newtoken_official and xingguang for happywan and saves tiers, range, and custom mapping', async () => {
     const wrapper = await mountVideoModal()
     await wrapper.get('[data-testid="video-model-dropdown"]').trigger('click')
     for (const model of ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.5', 'grok-imagine-video-1.5', 'kling-v3-omni', 'kling-v4', 'happywan']) {
@@ -196,15 +196,23 @@ describe('CreateAccountModal video mode', () => {
     }
     await flushPromises()
     const select = wrapper.get('[data-testid="video-provider-select"]')
-    expect(select.findAll('option').map(option => option.element.value)).toEqual(['xingguang'])
+    expect(select.findAll('option').map(option => option.element.value)).toEqual(['newtoken_official', 'xingguang'])
     await wrapper.get('[data-testid="video-upstream-model-happywan"]').setValue('happywan-prime')
-    const payload = await submitVideoAccount(wrapper)
-    expect(payload.extra.video_provider).toBe('xingguang')
-    expect(payload.extra.base_url).toBe('https://xingapi.top')
-    expect(payload.extra.api_path).toBe('/v1/videos')
-    expect(payload.extra.video_model_resolutions['happywan']).toEqual(['480p', '720p', '1080p'])
-    expect(payload.extra.video_model_durations['happywan']).toEqual(Array.from({ length: 44 }, (_, i) => i + 2))
-    expect(payload.credentials.model_mapping).toEqual({ 'happywan': 'happywan-prime' })
+    const officialPayload = await submitVideoAccount(wrapper)
+    expect(officialPayload.extra.video_provider).toBe('newtoken_official')
+    expect(officialPayload.extra.base_url).toBe('https://newtoken.club')
+    expect(officialPayload.extra.api_path).toBe('/api/v3/contents/generations/tasks')
+    expect(officialPayload.extra.video_model_resolutions['happywan']).toEqual(['480p', '720p', '1080p'])
+    expect(officialPayload.extra.video_model_durations['happywan']).toEqual(Array.from({ length: 44 }, (_, i) => i + 2))
+    expect(officialPayload.credentials.model_mapping).toEqual({ 'happywan': 'happywan-prime' })
+
+    await select.setValue('xingguang')
+    await flushPromises()
+    const xingguangPayload = await submitVideoAccount(wrapper)
+    expect(xingguangPayload.extra.video_provider).toBe('xingguang')
+    expect(xingguangPayload.extra.base_url).toBe('https://xingapi.top')
+    expect(xingguangPayload.extra.api_path).toBe('/v1/videos')
+    expect(xingguangPayload.credentials.model_mapping).toEqual({ 'happywan': 'happywan-prime' })
   })
 
   it('selects the official adapter for Mini and preserves account overrides', async () => {

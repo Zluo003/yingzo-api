@@ -139,7 +139,7 @@ func TestAgentCatalogModelPublishesAudioOnlyReferenceCapability(t *testing.T) {
 	}
 }
 
-func TestAgentCatalogModelPublishesHappyWanReferenceModes(t *testing.T) {
+func TestAgentCatalogModelPublishesHappyWanCapabilities(t *testing.T) {
 	model := agentCatalogModel(service.AgentModelCatalogEntry{
 		ID:         service.VideoModelHappyWan,
 		MediaTypes: []string{service.AgentMediaTypeVideo},
@@ -148,7 +148,7 @@ func TestAgentCatalogModelPublishesHappyWanReferenceModes(t *testing.T) {
 	}, nil)
 
 	capabilities := capabilitiesOf(t, model)
-	require.Equal(t, []string{"reference"}, capabilities["reference_modes"])
+	require.NotContains(t, capabilities, "reference_modes", "支持 newtoken_official 后不再锁死仅限 reference 模式")
 	require.Equal(t, []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}, capabilities["supported_aspect_ratios"])
 }
 

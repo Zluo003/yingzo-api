@@ -49,7 +49,8 @@ export const NEWTOKEN_OFFICIAL_MODEL_IDS: Record<string, string> = {
   'seedance-2.0-fast': 'doubao-seedance-2-0-fast-260128',
   'seedance-2.0-mini': 'doubao-seedance-2-0-mini-260615',
   'seedance-2.5': 'doubao-seedance-2-5-260628',
-  'seedance-2.5-flash': 'doubao-seedance-2-5-flash-261115'
+  'seedance-2.5-flash': 'doubao-seedance-2-5-flash-261115',
+  'happywan': 'happywan'
 }
 
 /** 视频上游平台名，与后端 supportedVideoProviders 对齐。 */
@@ -67,7 +68,7 @@ export const VIDEO_PROVIDER_SUPPORTED_MODELS: Record<
 > = {
   aigod: ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.5'],
   newtoken: ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.5'],
-  newtoken_official: ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5'],
+  newtoken_official: ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5', 'happywan'],
   apimart: ['minimax-h3', 'minimax-h3-max'],
   vidu: ['vidu-q4-preview'],
   secureskill: ['magi-2'],
