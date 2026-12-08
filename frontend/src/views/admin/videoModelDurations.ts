@@ -32,7 +32,8 @@ const VIDEO_MODEL_DURATION_RANGES: Record<string, VideoModelDurationRange> = {
   'kling-v3-omni': { min: 3, max: 15 },
   'kling-v4': { min: 3, max: 30 },
   'vidu-q4-preview': { min: 3, max: 16 },
-  'magi-2': { min: 5, max: 30 }
+  'magi-2': { min: 5, max: 30 },
+  'happywan': { min: 2, max: 45 }
 }
 
 /** 模型官方时长档位（整数秒，升序）；未接入的模型返回空数组。 */

@@ -27,6 +27,9 @@ const (
 	VideoModelViduQ4Preview      = "vidu-q4-preview"
 	// magi-2 经 secure-skill 渠道提供；上游 magi-2-times 由账号 model_mapping 选择。
 	VideoModelMagi2 = "magi-2"
+	// happywan（阿里百炼全能参考视频生成模型）经 xingguang（xingapi.top）渠道提供；
+	// 若上游公开模型名不同（如优速版 happywan-prime 等），由账号 model_mapping 覆写。
+	VideoModelHappyWan = "happywan"
 
 	VideoResolution480P  = "480p"
 	VideoResolution540P  = "540p"
@@ -85,6 +88,7 @@ var (
 	videoKlingV3AspectRatios  = []string{"16:9", "9:16", "1:1"}
 	videoKlingV4AspectRatios  = []string{"16:9", "9:16", "1:1", "21:9"}
 	videoMagi2AspectRatios    = []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}
+	videoHappyWanAspectRatios = []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}
 )
 
 // videoModelSpecs is the single source of truth for per-model video limits.
@@ -92,6 +96,24 @@ var (
 // the catalog comes from each account's model_mapping; those fall back to
 // videoDefaultModelSpec.
 var videoModelSpecs = map[string]videoModelSpec{
+	// happywan（阿里百炼全能参考视频生成，经 xingguang 渠道接入）：480p/720p/1080p、
+	// 2–45 整数秒、六种固定画幅；参考图 ≤50、视频 ≤10、音频 ≤10（合计 ≤70），
+	// 参考视频单段 2–45 秒且合计 ≤45 秒（单文件 ≤200 MiB）。
+	VideoModelHappyWan: {
+		Resolutions:             []string{VideoResolution480P, VideoResolution720P, VideoResolution1080P},
+		AspectRatios:            videoHappyWanAspectRatios,
+		DefaultResolution:       VideoResolution720P,
+		MinSeconds:              2,
+		MaxSeconds:              45,
+		MaxRefImages:            50,
+		MaxRefVideos:            10,
+		MaxRefAudios:            10,
+		MaxRefTotal:             70,
+		MinRefVideoSeconds:      2,
+		MaxRefVideoSeconds:      45,
+		MaxRefVideoTotalSeconds: 45,
+		AudioNeedsVisual:        true,
+	},
 	// magi-2（secure-skill）：上游只接受 1080p、5–30 秒与六种画幅，三者都必须显式
 	// 传入。参考图 ≤10、视频 ≤5、音频 ≤5（合计 20）。文档未给参考视频时长上限，
 	// 沿用同规格 Seedance 2.5 Flash 的单段与合计 30 秒。
@@ -273,6 +295,7 @@ func SupportedVideoModels() []string {
 		VideoModelMinimaxH3Max,
 		VideoModelViduQ4Preview,
 		VideoModelMagi2,
+		VideoModelHappyWan,
 	}
 }
 

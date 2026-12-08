@@ -85,6 +85,7 @@ func TestAgentCatalogModelPublishesPerModelVideoDurations(t *testing.T) {
 		{service.VideoModelSeedance20Fast, 4, 15},
 		{service.VideoModelSeedance25, 4, 30},
 		{service.VideoModelViduQ4Preview, 3, 16},
+		{service.VideoModelHappyWan, 2, 45},
 		// 账号 model_mapping 里的自定义视频模型走 legacy 兜底窗口（4-15），
 		// 但无论如何都不再是固定的 4/8/15 三档。
 		{"seedance-custom", 4, 15},
@@ -118,6 +119,7 @@ func TestAgentCatalogModelPublishesAudioOnlyReferenceCapability(t *testing.T) {
 		{service.VideoModelSeedance20Fast, false},
 		// 2.5 与 2.0 系列同规则：纯参考音频不允许，字段必须显式声明（而不是省略）。
 		{service.VideoModelSeedance25, false},
+		{service.VideoModelHappyWan, false},
 		{"seedance-custom", false},
 	}
 	for _, tc := range cases {
@@ -135,6 +137,19 @@ func TestAgentCatalogModelPublishesAudioOnlyReferenceCapability(t *testing.T) {
 			require.Equal(t, tc.want, declared)
 		})
 	}
+}
+
+func TestAgentCatalogModelPublishesHappyWanReferenceModes(t *testing.T) {
+	model := agentCatalogModel(service.AgentModelCatalogEntry{
+		ID:         service.VideoModelHappyWan,
+		MediaTypes: []string{service.AgentMediaTypeVideo},
+		Platforms:  []string{service.PlatformVideo},
+		Interfaces: []string{service.AgentInterfaceSeedanceVideos},
+	}, nil)
+
+	capabilities := capabilitiesOf(t, model)
+	require.Equal(t, []string{"reference"}, capabilities["reference_modes"])
+	require.Equal(t, []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}, capabilities["supported_aspect_ratios"])
 }
 
 func TestAgentCatalogModelUnionsTextAndImageRoutes(t *testing.T) {

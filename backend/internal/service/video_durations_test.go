@@ -14,6 +14,7 @@ func TestSupportedVideoDurationsArePerModelRanges(t *testing.T) {
 	require.Equal(t, secondsRange(4, 30), SupportedVideoDurations(VideoModelSeedance25))
 	require.Equal(t, secondsRange(1, 15), SupportedVideoDurations(VideoModelGrokImagineVideo15))
 	require.Equal(t, secondsRange(3, 15), SupportedVideoDurations(VideoModelKlingV3Omni))
+	require.Equal(t, secondsRange(2, 45), SupportedVideoDurations(VideoModelHappyWan))
 	// 账号 model_mapping 里自定义的视频模型走 legacy 兜底窗口。
 	require.Equal(t, secondsRange(4, 15), SupportedVideoDurations("seedance-custom"))
 }
@@ -45,6 +46,7 @@ func TestSupportedVideoAspectRatiosCoverAllBuiltInAndCustomModels(t *testing.T) 
 	require.Equal(t, []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"}, SupportedVideoAspectRatios(VideoModelGrokImagineVideo15))
 	require.Equal(t, []string{"16:9", "9:16", "1:1"}, SupportedVideoAspectRatios(VideoModelKlingV3Omni))
 	require.Equal(t, []string{"16:9", "9:16", "1:1", "21:9"}, SupportedVideoAspectRatios(VideoModelKlingV4))
+	require.Equal(t, []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}, SupportedVideoAspectRatios(VideoModelHappyWan))
 	require.Equal(t, []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}, SupportedVideoAspectRatios("seedance-custom"))
 
 	for _, model := range SupportedVideoModels() {

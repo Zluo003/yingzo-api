@@ -34,7 +34,8 @@ export const VIDEO_MODEL_RESOLUTIONS: VideoModelResolutionSpec[] = [
   { model: 'kling-v3-omni', resolutions: ['720p', '1080p', '4K'] },
   { model: 'kling-v4', resolutions: ['720p', '1080p'] },
   { model: 'vidu-q4-preview', resolutions: ['540p', '720p', '1080p', '2K', '4K'] },
-  { model: 'magi-2', resolutions: ['1080p'] }
+  { model: 'magi-2', resolutions: ['1080p'] },
+  { model: 'happywan', resolutions: ['480p', '720p', '1080p'] }
 ]
 
 /** 对外提供的视频模型清单，与后端 SupportedVideoModels() 一致。 */
@@ -71,10 +72,11 @@ export const VIDEO_PROVIDER_SUPPORTED_MODELS: Record<
   vidu: ['vidu-q4-preview'],
   secureskill: ['magi-2'],
   vipprompt: ['seedance-2.0', 'seedance-2.5', 'kling-v4'],
-  mikuapi: VIDEO_MODEL_CODES.filter(model => !model.startsWith('minimax-h3') && model !== 'seedance-2.0-mini' && model !== 'vidu-q4-preview' && model !== 'magi-2'),
+  mikuapi: VIDEO_MODEL_CODES.filter(model => !model.startsWith('minimax-h3') && model !== 'seedance-2.0-mini' && model !== 'vidu-q4-preview' && model !== 'magi-2' && model !== 'happywan'),
   jingyu: ['seedance-2.0', 'seedance-2.5'],
-  // xingguang 上游没有 fast 对应模型；档位与时长/画幅的渠道硬约束由适配器闸门兜底。
-  xingguang: ['seedance-2.0', 'seedance-2.5']
+  // xingguang 接 seedance-2.0 / 2.5（480p/720p）与 happywan（480p/720p/1080p）；
+  // 档位与时长/画幅的渠道硬约束由适配器闸门兜底。
+  xingguang: ['seedance-2.0', 'seedance-2.5', 'happywan']
 }
 
 /** 报告哪些上游平台能服务给定的全部模型；未选模型时返回全部平台。 */

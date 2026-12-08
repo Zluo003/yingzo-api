@@ -10,20 +10,23 @@ import (
 // supportedVideoProviders、videoAccountProvider、videoAccountDefaultDuration、
 // videoProviderNeedsRequestCompatibility）。
 //
-// 上游文档（XingAPI 视频模型对接文档）只开放两个模型，上游模型名不带分辨率
-// 后缀（清晰度走请求体 resolution 字段，与 mikuapi 同形态）：
+// 上游文档（XingAPI 视频模型对接文档）使用统一 /v1/videos/generations 接口，
+// 上游模型名不带分辨率后缀（清晰度走请求体 resolution 字段，与 mikuapi 同形态）：
 //   - Seedance 2.0 → seedance2.0-933（另有 seedance2.0-933-2，由账号 model_mapping
 //     显式指定，运营可用它给 2.0 建第二条上游）；
-//   - Seedance 2.5 → seedance2.5。
+//   - Seedance 2.5 → seedance2.5；
+//   - HappyWan → happywan（若星光模型广场公开名不同，如优速版 happywan-prime 等，
+//     由账号 model_mapping 显式指定）。
 //
 // seedance-2.0-fast 上游没有对应模型，不接（Compatible 返回 false）。
 //
-// 接入文生与参考生视频，具体上游模型能力由账号映射决定。参考素材是公网图片（至多 10 张，数组顺序对应
-// @Image1、@Image2）、参考音频（至多 3 条，且必须伴随参考图或参考视频）与
-// 参考视频。参考视频不在适配器里写死：上游当前未开放，由账号级
-// video_model_capabilities 的 max_reference_videos 收敛（配 0 即关闭）；上游
-// 开放后把该项调大即可，无需改代码。分辨率暂接 480p/720p；画幅按 Seedance
-// 通用枚举透传，文档中的“常用 16:9、9:16”不是完整白名单。
+// 接入文生与参考生视频，具体上游模型能力由账号映射决定。Seedance 2.0/2.5 的参考素材
+// 是公网图片（至多 10 张，数组顺序对应 @Image1、@Image2）、参考音频（至多 3 条，且必须
+// 伴随参考图或参考视频）与参考视频，分辨率暂接 480p/720p。HappyWan 按阿里百炼官方
+// 规格放行 480p/720p/1080p、2–45 秒以及图 ≤50 / 视频 ≤10 / 音频 ≤10（合计 ≤70），
+// 并透传显式 generate_audio 开关。参考视频不在适配器里写死：账号级
+// video_model_capabilities 的 max_reference_videos 可按需收敛（未开放时配 0，开放后
+// 调大即可）。画幅按通用六种固定枚举透传，文档中的“常用 16:9、9:16”不是完整白名单。
 const (
 	videoProviderXingguang = "xingguang"
 
@@ -32,6 +35,7 @@ const (
 
 	videoXingguangSeedance20Model = "seedance2.0-933"
 	videoXingguangSeedance25Model = "seedance2.5"
+	videoXingguangHappyWanModel   = "happywan"
 
 	// 创建端点是 /v1/videos/generations（文档公共路径族是 /v1/videos：轮询
 	// GET /v1/videos/{id}、成片 GET /v1/videos/{id}/content），因此账号 api_path
@@ -62,37 +66,46 @@ func (x xingguangVideoProviderAdapter) DefaultAPIPath() string {
 	return videoDefaultAPIPath
 }
 
-// Compatible 只接 seedance-2.0 与 seedance-2.5，分辨率按文档只开放 480p/720p：
-// 共享规格表里的 1080p/4K xingguang 出不了片，必须在渠道闸门拒绝，让请求落到
-// 别的上游，而不是到上游才失败。
+// Compatible 接 seedance-2.0、seedance-2.5 与 happywan：
+//   - Seedance 2.0 / 2.5 按文档只开放 480p/720p（1080p/4K 交由别的上游）；
+//   - HappyWan 按阿里百炼官方规格开放 480p/720p/1080p（账号可经
+//     video_model_resolutions 进一步收敛）。
 func (x xingguangVideoProviderAdapter) Compatible(model, resolution string) bool {
+	resolution = strings.TrimSpace(resolution)
 	switch strings.TrimSpace(model) {
 	case VideoModelSeedance20, VideoModelSeedance25:
+		return strings.EqualFold(resolution, VideoResolution480P) ||
+			strings.EqualFold(resolution, VideoResolution720P)
+	case VideoModelHappyWan:
+		return strings.EqualFold(resolution, VideoResolution480P) ||
+			strings.EqualFold(resolution, VideoResolution720P) ||
+			strings.EqualFold(resolution, VideoResolution1080P)
 	default:
 		return false
 	}
-	resolution = strings.TrimSpace(resolution)
-	return strings.EqualFold(resolution, VideoResolution480P) ||
-		strings.EqualFold(resolution, VideoResolution720P)
 }
 
 // CompatibleRequest 是 xingguang 的渠道闸门：
-//   - 文生与参考生视频；图生（首帧）/ 首尾帧能力仍交给别的上游；
-//   - 时长按模型区分：2.0 系列 4-15 秒、2.5 为 4-30 秒（与共享规格表一致，上游
-//     对超范围时长是夹取而不是报错，静默夹取会按 A 时长计费交付 B 时长）；
-//   - 画幅按 Seedance 通用的六种固定比例透传（不包含 2.5 的 auto 哨兵）；
-//   - 参考素材是图片、音频与视频；音频必须伴随参考图或参考视频。参考视频数量
-//     不在适配器写死：上游当前未开放，由账号级 max_reference_videos 收敛
-//     （调度阶段按账号配置过滤），上游开放后调大配置即可。
+//   - 文生与参考生视频；图生（首帧）/ 首尾帧无独立协议字段，不经本适配器伪造；
+//   - 时长按模型区分：2.0 系列 4-15 秒、2.5 为 4-30 秒、happywan 为 2-45 秒（与共享
+//     规格表一致，上游对超范围时长可能静默夹取导致按 A 时长计费交付 B 时长）；
+//   - 画幅按六种固定比例透传（不包含 auto 哨兵）；
+//   - 参考素材是图片、音频与视频；音频必须伴随参考图或参考视频。Seedance 上限为图 ≤10 /
+//     音频 ≤3；HappyWan 按官方规格放行图 ≤50 / 视频 ≤10 / 音频 ≤10（合计 ≤70），更窄的
+//     账号限制由 video_model_capabilities 在调度阶段收敛。
 func (x xingguangVideoProviderAdapter) CompatibleRequest(normalized *normalizedVideoRequest) bool {
 	if normalized == nil || !x.Compatible(normalized.Model, normalized.Resolution) {
 		return false
 	}
-	maxSeconds := videoMaxDurationSeconds
-	if normalized.Model == VideoModelSeedance25 {
+	minSeconds, maxSeconds := videoMinDurationSeconds, videoMaxDurationSeconds
+	switch normalized.Model {
+	case VideoModelSeedance25:
 		maxSeconds = videoSeedance25MaxDuration
+	case VideoModelHappyWan:
+		spec, _ := videoSpecForModel(VideoModelHappyWan)
+		minSeconds, maxSeconds = spec.MinSeconds, spec.MaxSeconds
 	}
-	if normalized.GeneratedSeconds < videoMinDurationSeconds || normalized.GeneratedSeconds > maxSeconds {
+	if normalized.GeneratedSeconds < minSeconds || normalized.GeneratedSeconds > maxSeconds {
 		return false
 	}
 	if normalized.RatioProvided && !isXingguangAspectRatio(normalized.Ratio) {
@@ -105,7 +118,17 @@ func (x xingguangVideoProviderAdapter) CompatibleRequest(normalized *normalizedV
 	if normalized.AbilityCode != videoAbilityReferenceToVideo {
 		return false
 	}
-	if stats.ImageCount > xingguangMaxReferenceImages || stats.AudioCount > xingguangMaxReferenceAudios {
+	if normalized.Model == VideoModelHappyWan {
+		if strings.TrimSpace(normalized.Prompt) == "" {
+			return false
+		}
+		spec, _ := videoSpecForModel(VideoModelHappyWan)
+		total := stats.ImageCount + stats.VideoCount + stats.AudioCount
+		if stats.ImageCount > spec.MaxRefImages || stats.VideoCount > spec.MaxRefVideos ||
+			stats.AudioCount > spec.MaxRefAudios || (spec.MaxRefTotal > 0 && total > spec.MaxRefTotal) {
+			return false
+		}
+	} else if stats.ImageCount > xingguangMaxReferenceImages || stats.AudioCount > xingguangMaxReferenceAudios {
 		return false
 	}
 	// 至少 1 个参考素材，且参考音频必须伴随参考图或参考视频。
@@ -138,6 +161,8 @@ func videoXingguangUpstreamModel(model string) string {
 		return videoXingguangSeedance20Model
 	case VideoModelSeedance25:
 		return videoXingguangSeedance25Model
+	case VideoModelHappyWan:
+		return videoXingguangHappyWanModel
 	default:
 		return ""
 	}
@@ -168,6 +193,11 @@ func (x xingguangVideoProviderAdapter) BuildCreateBody(normalized *normalizedVid
 	}
 	if audios := xingguangReferenceAudios(normalized.Content); len(audios) > 0 {
 		body["audios"] = audios
+	}
+	// 文档要求仅在模型明确支持时才发送声音开关：HappyWan 支持原生音视频同出，
+	// 下游显式传入 generate_audio 时透传；Seedance 保持不发该字段。
+	if normalized.Model == VideoModelHappyWan && normalized.GenerateAudio != nil {
+		body["generate_audio"] = *normalized.GenerateAudio
 	}
 	return body
 }
@@ -254,6 +284,24 @@ func (x xingguangVideoProviderAdapter) CreateEndpoint(endpoint, _ string) string
 // 错误也先容忍若干次，只有连续失败到上限才判任务失败。
 func (x xingguangVideoProviderAdapter) PollMaxConsecutiveFailures() int {
 	return videoXingguangPollMaxConsecutiveFailures
+}
+
+// validateHappyWanVideoContent 校验 happywan 所有模式必填 prompt，并防止
+// 无效的帧组合在归一化后才落入渠道失败。
+func validateHappyWanVideoContent(prompt string) error {
+	if strings.TrimSpace(prompt) == "" {
+		return videoBadRequest("invalid_video_prompt", "happywan requires a prompt")
+	}
+	return nil
+}
+
+// validateHappyWanVideoRatio 在参数层拒绝上游不接受的画幅；auto 等哨兵值同样无效。
+func validateHappyWanVideoRatio(ratio string) error {
+	spec, _ := videoSpecForModel(VideoModelHappyWan)
+	if !videoRatioInList(spec.AspectRatios, ratio) {
+		return videoBadRequest("invalid_video_ratio", "Invalid happywan video ratio")
+	}
+	return nil
 }
 
 // isXingguangAspectRatio validates the common fixed Seedance ratios. Xingguang's

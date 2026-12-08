@@ -1616,6 +1616,11 @@ func normalizeVideoCreateRequestWithDynamicModel(req *VideoCreateRequest, dynami
 			return nil, err
 		}
 	}
+	if model == VideoModelHappyWan {
+		if err := validateHappyWanVideoContent(prompt); err != nil {
+			return nil, err
+		}
+	}
 	referenceSeconds, err := referenceVideoSeconds(model, content)
 	if err != nil {
 		return nil, err
@@ -1639,6 +1644,11 @@ func normalizeVideoCreateRequestWithDynamicModel(req *VideoCreateRequest, dynami
 	}
 	if model == VideoModelMagi2 {
 		if err := validateMagi2VideoRatio(ratio); err != nil {
+			return nil, err
+		}
+	}
+	if model == VideoModelHappyWan {
+		if err := validateHappyWanVideoRatio(ratio); err != nil {
 			return nil, err
 		}
 	}

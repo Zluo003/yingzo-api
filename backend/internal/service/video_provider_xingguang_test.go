@@ -495,3 +495,259 @@ func TestXingguangCreateUpstreamTaskPostsToGenerationsPath(t *testing.T) {
 	require.Equal(t, "Bearer sk-xing-test", gotAuth)
 	require.Equal(t, "xg-task-2", created.ID)
 }
+
+// HappyWan 通过 xingguang 渠道接入：480p/720p/1080p、2–45 秒、六种固定画幅，
+// 支持文生与全模态参考生视频（图 ≤50、视频 ≤10、音频 ≤10、合计 ≤70），并透传
+// generate_audio；首帧/首尾帧拒绝；其余上游适配器不服务 happywan。
+func TestXingguangHappyWanSpecRoutingAndPayload(t *testing.T) {
+	a := videoProviderAdapterByName(videoProviderXingguang)
+
+	require.Contains(t, SupportedVideoModels(), VideoModelHappyWan)
+	require.Equal(t, []string{VideoResolution480P, VideoResolution720P, VideoResolution1080P}, SupportedVideoResolutions(VideoModelHappyWan))
+	require.Equal(t, secondsRange(2, 45), SupportedVideoDurations(VideoModelHappyWan))
+	require.Equal(t, []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}, SupportedVideoAspectRatios(VideoModelHappyWan))
+	require.False(t, SupportsAudioOnlyReference(VideoModelHappyWan))
+
+	for _, provider := range supportedVideoProviders {
+		adapter := videoProviderAdapterByName(provider)
+		for _, resolution := range []string{VideoResolution480P, VideoResolution720P, VideoResolution1080P} {
+			require.Equal(t, provider == videoProviderXingguang, adapter.Compatible(VideoModelHappyWan, resolution),
+				"provider=%s resolution=%s", provider, resolution)
+		}
+		require.False(t, adapter.Compatible(VideoModelHappyWan, VideoResolution4K), "happywan 不支持 4K")
+	}
+
+	// 默认上游名 happywan，账号 model_mapping 可覆写为星光广场公开名（如优速版）。
+	require.Equal(t, videoXingguangHappyWanModel,
+		a.UpstreamModel(nil, &normalizedVideoRequest{Model: VideoModelHappyWan, Resolution: VideoResolution1080P}))
+	mappedAccount := &Account{
+		Platform: PlatformVideo, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":       "sk-xing",
+			"model_mapping": map[string]any{VideoModelHappyWan: "happywan-prime"},
+		},
+		Extra: map[string]any{VideoProviderExtraKey: videoProviderXingguang},
+	}
+	require.Equal(t, "happywan-prime",
+		a.UpstreamModel(mappedAccount, &normalizedVideoRequest{Model: VideoModelHappyWan, Resolution: VideoResolution1080P}))
+
+	// 账号级分辨率、时长与能力白名单校验接受 happywan 官方上限。
+	_, err := NormalizeVideoProviderExtra(PlatformVideo, map[string]any{
+		VideoProviderExtraKey:         videoProviderXingguang,
+		VideoModelResolutionsExtraKey: map[string]any{VideoModelHappyWan: []any{"480P", "720p", "1080P"}},
+		VideoModelDurationsExtraKey:   map[string]any{VideoModelHappyWan: []any{2, 45}},
+		VideoModelCapabilitiesExtraKey: map[string]any{
+			VideoModelHappyWan: map[string]any{
+				"max_reference_images": 50,
+				"max_reference_videos": 10,
+				"max_reference_audios": 10,
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	// 文生视频：默认分辨率 720p，允许 2s 与 45s，支持 1080p，显式 generate_audio 透传。
+	audioOn := true
+	textReq, err := normalizeVideoCreateRequest(&VideoCreateRequest{
+		Model: VideoModelHappyWan, Prompt: "雨夜街头的红色跑车驶过积水，电影感慢镜头",
+		Duration: 45, Resolution: VideoResolution1080P, Ratio: "21:9", GenerateAudio: &audioOn,
+	})
+	require.NoError(t, err)
+	require.Equal(t, videoAbilityTextToVideo, textReq.AbilityCode)
+	require.True(t, a.CompatibleRequest(textReq))
+	textBody := a.BuildCreateBody(textReq, a.UpstreamModel(mappedAccount, textReq))
+	require.Equal(t, map[string]any{
+		"model":          "happywan-prime",
+		"prompt":         textReq.Prompt,
+		"duration":       45,
+		"resolution":     "1080p",
+		"ratio":          "21:9",
+		"generate_audio": true,
+	}, textBody)
+
+	// 省略分辨率默认 720p、省略 generate_audio 不发该键、2 秒下限合法。
+	minReq, err := normalizeVideoCreateRequest(&VideoCreateRequest{
+		Model: VideoModelHappyWan, Prompt: "晨雾散去", Duration: 2,
+	})
+	require.NoError(t, err)
+	require.Equal(t, VideoResolution720P, minReq.Resolution)
+	require.True(t, a.CompatibleRequest(minReq))
+	minBody := a.BuildCreateBody(minReq, a.UpstreamModel(nil, minReq))
+	require.Equal(t, map[string]any{
+		"model":      "happywan",
+		"prompt":     "晨雾散去",
+		"duration":   2,
+		"resolution": "720p",
+	}, minBody)
+
+	// 参数层拒绝：越界时长、auto 时长、空 prompt、不支持画幅。
+	for _, invalid := range []*VideoCreateRequest{
+		{Model: VideoModelHappyWan, Prompt: "x", Duration: 1},
+		{Model: VideoModelHappyWan, Prompt: "x", Duration: 46},
+		{Model: VideoModelHappyWan, Prompt: "x", Duration: -1},
+		{Model: VideoModelHappyWan, Prompt: " ", Duration: 5},
+		{Model: VideoModelHappyWan, Prompt: "x", Duration: 5, Ratio: "auto"},
+		{Model: VideoModelHappyWan, Prompt: "x", Duration: 5, Ratio: "16:10"},
+		{Model: VideoModelHappyWan, Prompt: "x", Duration: 5, Resolution: VideoResolution4K},
+	} {
+		_, invalidErr := normalizeVideoCreateRequest(invalid)
+		require.Error(t, invalidErr, "invalid request %+v must be rejected", invalid)
+	}
+
+	// 全模态参考生视频：50 图 + 10 视频 + 10 音频 = 70 个（满额放行），视频总时长 ≤45s。
+	dur4 := 4.5
+	fullRefs := make([]VideoContent, 0, 70)
+	for i := range 50 {
+		fullRefs = append(fullRefs, VideoContent{
+			Type: "image_url", Role: "reference_image",
+			ImageURL: &VideoContentURL{URL: "https://cdn.example.com/img" + string(rune('0'+i%10)) + ".png"},
+		})
+	}
+	for range 10 {
+		d := dur4
+		fullRefs = append(fullRefs, VideoContent{
+			Type: "video_url", Role: "reference_video",
+			VideoURL: &VideoContentURL{URL: "https://cdn.example.com/motion.mp4"}, DurationSeconds: &d,
+		})
+	}
+	for range 10 {
+		fullRefs = append(fullRefs, VideoContent{
+			Type: "audio_url", Role: "reference_audio",
+			AudioURL: &VideoContentURL{URL: "https://cdn.example.com/voice.mp3"},
+		})
+	}
+	audioOff := false
+	refReq, err := normalizeVideoCreateRequest(&VideoCreateRequest{
+		Model: VideoModelHappyWan, Prompt: "多模态参考成片", Duration: 12,
+		Resolution: VideoResolution1080P, Ratio: "16:9", GenerateAudio: &audioOff, Content: fullRefs,
+	})
+	require.NoError(t, err)
+	require.Equal(t, videoAbilityReferenceToVideo, refReq.AbilityCode)
+	require.Equal(t, 50, refReq.ReferenceVideoSeconds)
+	require.True(t, a.CompatibleRequest(refReq))
+	refBody := a.BuildCreateBody(refReq, a.UpstreamModel(nil, refReq))
+	require.Len(t, refBody["images"], 50)
+	require.Len(t, refBody["videos"], 10)
+	require.Len(t, refBody["audios"], 10)
+	require.Equal(t, false, refBody["generate_audio"])
+
+	// 超出上限必须拒绝（51 图、11 视频、11 音频、单段参考视频 46s、仅音频参考）。
+	_, err = normalizeVideoCreateRequest(&VideoCreateRequest{
+		Model: VideoModelHappyWan, Prompt: "too many images", Duration: 5,
+		Content: append(append([]VideoContent(nil), fullRefs[:50]...), VideoContent{
+			Type: "image_url", Role: "reference_image", ImageURL: &VideoContentURL{URL: "https://cdn/extra.png"},
+		}),
+	})
+	require.Error(t, err)
+	dur46 := 46.0
+	_, err = normalizeVideoCreateRequest(&VideoCreateRequest{
+		Model: VideoModelHappyWan, Prompt: "video too long", Duration: 5,
+		Content: []VideoContent{{
+			Type: "video_url", Role: "reference_video",
+			VideoURL: &VideoContentURL{URL: "https://cdn/long.mp4"}, DurationSeconds: &dur46,
+		}},
+	})
+	require.Error(t, err)
+	_, err = normalizeVideoCreateRequest(&VideoCreateRequest{
+		Model: VideoModelHappyWan, Prompt: "audio only", Duration: 5,
+		Content: []VideoContent{{
+			Type: "audio_url", Role: "reference_audio", AudioURL: &VideoContentURL{URL: "https://cdn/a.mp3"},
+		}},
+	})
+	require.Error(t, err)
+
+	// 首帧 / 首尾帧在 xingguang 渠道闸门拒绝。
+	firstFrameReq, err := normalizeVideoCreateRequest(&VideoCreateRequest{
+		Model: VideoModelHappyWan, Prompt: "首帧", Duration: 5,
+		Content: []VideoContent{{
+			Type: "image_url", Role: "first_frame", ImageURL: &VideoContentURL{URL: "https://cdn/start.png"},
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, videoAbilityImageToVideo, firstFrameReq.AbilityCode)
+	require.False(t, a.CompatibleRequest(firstFrameReq), "xingguang 无首帧协议字段，渠道闸门应拒绝")
+
+	startEndReq, err := normalizeVideoCreateRequest(&VideoCreateRequest{
+		Model: VideoModelHappyWan, Prompt: "首尾帧", Duration: 5,
+		Content: []VideoContent{
+			{Type: "image_url", Role: "first_frame", ImageURL: &VideoContentURL{URL: "https://cdn/start.png"}},
+			{Type: "image_url", Role: "last_frame", ImageURL: &VideoContentURL{URL: "https://cdn/end.png"}},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, videoAbilityStartEndToVideo, startEndReq.AbilityCode)
+	require.False(t, a.CompatibleRequest(startEndReq), "xingguang 无首尾帧协议字段，渠道闸门应拒绝")
+}
+
+// 端到端锁死 HappyWan 在 xingguang 的全链路：POST /v1/videos/generations、
+// 完整保留 videoprep_ 前缀任务号、GET /v1/videos/{id} 轮询、GET /v1/videos/{id}/content 带鉴权回捞。
+func TestXingguangHappyWanCreateAndPollLifecycle(t *testing.T) {
+	var createPath string
+	var createBody map[string]any
+	var pollPaths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "Bearer sk-xing-hw", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/videos/generations":
+			createPath = r.URL.Path
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&createBody))
+			_, _ = w.Write([]byte(`{"id":"videoprep_hw_001","object":"video","status":"queued"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/videos/videoprep_hw_001":
+			pollPaths = append(pollPaths, r.URL.Path)
+			_, _ = w.Write([]byte(`{"id":"videoprep_hw_001","status":"completed","progress":100}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	account := &Account{
+		ID: 88, Platform: PlatformVideo, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":       "sk-xing-hw",
+			"model_mapping": map[string]any{VideoModelHappyWan: "happywan"},
+		},
+		Extra: map[string]any{
+			VideoProviderExtraKey: videoProviderXingguang,
+			"base_url":            server.URL,
+			"api_path":            videoDefaultAPIPath,
+			"poll_interval_ms":    1,
+		},
+	}
+	audioOn := true
+	normalized, err := normalizeVideoCreateRequest(&VideoCreateRequest{
+		Model: VideoModelHappyWan, Prompt: "海面日出", Duration: 10,
+		Resolution: VideoResolution1080P, Ratio: "16:9", GenerateAudio: &audioOn,
+		Content: []VideoContent{
+			{Type: "image_url", Role: "reference_image", ImageURL: &VideoContentURL{URL: "https://cdn.example.com/scene.jpg"}},
+			{Type: "audio_url", Role: "reference_audio", AudioURL: &VideoContentURL{URL: "https://cdn.example.com/waves.mp3"}},
+		},
+	})
+	require.NoError(t, err)
+	upstreamModel := videoUpstreamModelForAccount(account, normalized)
+	upstreamBody := videoUpstreamBodyForAccount(account, normalized, upstreamModel)
+
+	taskRepo := &xingguangPollTaskRepoStub{task: &VideoTask{PublicID: "video_hw_1", Status: VideoTaskStatusProcessing}}
+	publisher := &xingguangResultPublisherStub{}
+	svc := newXingguangPollTestService(taskRepo, publisher)
+
+	created, err := svc.createUpstreamTask(context.Background(), account, upstreamBody)
+	require.NoError(t, err)
+	require.Equal(t, "/v1/videos/generations", createPath)
+	require.Equal(t, "videoprep_hw_001", created.ID, "必须完整保留 videoprep_ 前缀任务号")
+	require.Equal(t, "happywan", createBody["model"])
+	require.Equal(t, "1080p", createBody["resolution"])
+	require.Equal(t, float64(10), createBody["duration"])
+	require.Equal(t, true, createBody["generate_audio"])
+	require.Equal(t, []any{"https://cdn.example.com/scene.jpg"}, createBody["images"])
+	require.Equal(t, []any{"https://cdn.example.com/waves.mp3"}, createBody["audios"])
+
+	input := xingguangPollTestInput(account)
+	input.UpstreamBody = upstreamBody
+	require.NoError(t, svc.pollLifecycle(input, created.ID))
+	require.Equal(t, []string{"/v1/videos/videoprep_hw_001"}, pollPaths)
+	require.Equal(t, VideoTaskStatusCompleted, taskRepo.task.Status)
+	require.Equal(t, []string{server.URL + "/v1/videos/videoprep_hw_001/content"}, publisher.urls)
+	require.Equal(t, []string{"Bearer sk-xing-hw"}, publisher.auths)
+}

@@ -200,11 +200,12 @@ func TestVideoProviderServableResolutionMatrix(t *testing.T) {
 			VideoModelKlingV3Omni:        {VideoResolution720P, VideoResolution1080P, VideoResolution4K},
 			VideoModelKlingV4:            {VideoResolution720P, VideoResolution1080P},
 		},
-		// xingguang：文档只开放 480p/720p 两档（1080p/4K 上游出不了片），
-		// 且只接 seedance-2.0 / 2.5（fast 上游没有对应模型）。
+		// xingguang：Seedance 2.0/2.5 只开放 480p/720p（fast 上游无对应模型）；
+		// HappyWan 按阿里百炼官方规格开放 480p/720p/1080p。
 		videoProviderXingguang: {
 			VideoModelSeedance20: {VideoResolution480P, VideoResolution720P},
 			VideoModelSeedance25: {VideoResolution480P, VideoResolution720P},
+			VideoModelHappyWan:   {VideoResolution480P, VideoResolution720P, VideoResolution1080P},
 		},
 	}
 

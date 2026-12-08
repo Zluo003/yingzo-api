@@ -27,7 +27,8 @@ describe('video group pricing rules', () => {
       'kling-v3-omni',
       'kling-v4',
       'vidu-q4-preview',
-      'magi-2'
+      'magi-2',
+      'happywan'
     ])
   })
 
@@ -48,6 +49,7 @@ describe('video group pricing rules', () => {
       '4K'
     ])
     expect(videoPricingResolutions('seedance-2.5-flash')).toEqual(['480p', '720p'])
+    expect(videoPricingResolutions('happywan')).toEqual(['480p', '720p', '1080p'])
     for (const model of ['seedance-2.0-fast', 'seedance-2.5-flash'] as const) {
       expect(videoPricingResolutions(model)).not.toContain('4K')
     }

@@ -23,7 +23,8 @@ export const VIDEO_PRICING_MODEL_RESOLUTIONS: {
   { model: 'kling-v3-omni', resolutions: ['720p', '1080p', '4K'] },
   { model: 'kling-v4', resolutions: ['720p', '1080p'] },
   { model: 'vidu-q4-preview', resolutions: ['540p', '720p', '1080p', '2K', '4K'] },
-  { model: 'magi-2', resolutions: ['1080p'] }
+  { model: 'magi-2', resolutions: ['1080p'] },
+  { model: 'happywan', resolutions: ['480p', '720p', '1080p'] }
 ]
 
 export const VIDEO_PRICING_MODELS = VIDEO_PRICING_MODEL_RESOLUTIONS.map(

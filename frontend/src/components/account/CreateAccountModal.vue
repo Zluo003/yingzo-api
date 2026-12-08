@@ -4691,7 +4691,7 @@ const upstreamModelsPreviewed = ref(false)
 const videoDefaultModels = VIDEO_MODEL_CODES
 /** 视频模型选择与上游名称独立保存，留空名称由适配器按模型/分辨率路由。 */
 // Keep the initial selection serviceable by one provider; APIMart models remain selectable.
-const initialVideoModels = videoDefaultModels.filter(model => !model.startsWith('minimax-h3') && model !== 'seedance-2.0-mini' && model !== 'seedance-2.5-flash' && model !== 'vidu-q4-preview' && model !== 'magi-2')
+const initialVideoModels = videoDefaultModels.filter(model => !model.startsWith('minimax-h3') && model !== 'seedance-2.0-mini' && model !== 'seedance-2.5-flash' && model !== 'vidu-q4-preview' && model !== 'magi-2' && model !== 'happywan')
 const selectedVideoModels = ref<string[]>([...initialVideoModels])
 const videoUpstreamModels = ref<Record<string, string>>({})
 /**

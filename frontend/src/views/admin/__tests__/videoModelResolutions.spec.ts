@@ -24,7 +24,8 @@ describe('video model resolutions', () => {
       'kling-v3-omni',
       'kling-v4',
       'vidu-q4-preview',
-      'magi-2'
+      'magi-2',
+      'happywan'
     ])
     expect(videoModelResolutions('seedance-2.0')).toEqual([
       '480p',
@@ -49,6 +50,11 @@ describe('video model resolutions', () => {
       '1080p',
       '4K'
     ])
+    expect(videoModelResolutions('happywan')).toEqual([
+      '480p',
+      '720p',
+      '1080p'
+    ])
     expect(videoModelResolutions('seedance-9.9')).toEqual([])
     expect(VIDEO_MODEL_RESOLUTIONS.map((entry) => entry.model)).toEqual(
       VIDEO_MODEL_CODES
@@ -68,7 +74,8 @@ describe('video model resolutions', () => {
       'kling-v3-omni': ['720p', '1080p', '4K'],
       'kling-v4': ['720p', '1080p'],
       'vidu-q4-preview': ['540p', '720p', '1080p', '2K', '4K'],
-      'magi-2': ['1080p']
+      'magi-2': ['1080p'],
+      'happywan': ['480p', '720p', '1080p']
     })
   })
 
@@ -152,7 +159,8 @@ describe('video model resolutions', () => {
       'kling-v3-omni': ['720p', '1080p', '4K'],
       'kling-v4': ['720p', '1080p'],
       'vidu-q4-preview': ['540p', '720p', '1080p', '2K', '4K'],
-      'magi-2': ['1080p']
+      'magi-2': ['1080p'],
+      'happywan': ['480p', '720p', '1080p']
     })
   })
 

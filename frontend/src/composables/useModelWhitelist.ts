@@ -233,7 +233,8 @@ const videoModels = [
   'kling-v3-omni',
   'kling-v4',
   'vidu-q4-preview',
-  'magi-2'
+  'magi-2',
+  'happywan'
 ]
 
 
