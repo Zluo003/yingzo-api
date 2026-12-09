@@ -80,7 +80,7 @@ func NewAgentHandler(
 		agentModels:    agentModels,
 		fileStorage:    fileStorage,
 	}
-	h.StartCleanupWorker(time.Hour)
+	h.StartCleanupWorker(10 * time.Minute)
 	return h
 }
 
@@ -1341,12 +1341,27 @@ func (h *AgentHandler) storeTemporaryAssetPart(c *gin.Context, key *service.APIK
 		}
 		backend = "s3"
 		_ = os.RemoveAll(dir)
+	} else if runtime.Config.Backend == "oss" {
+		if runtime.OSSStore == nil {
+			_ = os.RemoveAll(dir)
+			return nil, &temporaryAssetUploadError{status: http.StatusServiceUnavailable, code: "file_storage_unavailable"}
+		}
+		storageKey = runtime.Config.OSS.Prefix + id.String() + "/object"
+		_, err = runtime.OSSStore.UploadFile(c.Request.Context(), storageKey, target, contentType, runtime.Config.OSS.UploadAccelerate)
+		if err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, &temporaryAssetUploadError{status: http.StatusInternalServerError, code: "storage_error"}
+		}
+		backend = "oss"
+		_ = os.RemoveAll(dir)
 	}
 	leaseUntil := time.Now().UTC().Add(10 * time.Minute)
 	_, err = h.db.ExecContext(c, `INSERT INTO temporary_assets(id,user_id,api_key_id,group_id,public_token_hash,storage_backend,storage_key,original_filename,media_type,mime_type,size_bytes,sha256,metadata,expires_at,lease_until,purpose) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, id, key.UserID, key.ID, key.GroupID, hashToken(token), backend, storageKey, filepath.Base(header.Filename), policy.kind, contentType, n, digest, metadataJSON, expires, leaseUntil, service.TemporaryAssetPurposeReference)
 	if err != nil {
 		if backend == "s3" {
 			_ = runtime.Store.Delete(context.Background(), storageKey)
+		} else if backend == "oss" && runtime.OSSStore != nil {
+			_ = runtime.OSSStore.Delete(context.Background(), storageKey, false)
 		} else {
 			_ = os.RemoveAll(dir)
 		}
@@ -1383,7 +1398,11 @@ func (h *AgentHandler) ServeTemporaryAsset(c *gin.Context) {
 		c.Status(404)
 		return
 	}
-	if !h.serveTemporaryAssetContent(c, backend, file, name, ct, size) {
+	purpose := service.TemporaryAssetPurposeReference
+	if backend == "oss" {
+		_ = h.db.QueryRowContext(c, `SELECT purpose FROM temporary_assets WHERE public_token_hash=$1 AND deleted_at IS NULL`, hashToken(c.Param("token"))).Scan(&purpose)
+	}
+	if !h.serveTemporaryAssetContent(c, backend, file, name, ct, size, purpose) {
 		return
 	}
 	_, _ = h.db.ExecContext(context.Background(), `UPDATE temporary_assets SET last_accessed_at=NOW() WHERE public_token_hash=$1`, hashToken(c.Param("token")))
@@ -1404,13 +1423,24 @@ func (h *AgentHandler) ServeCleanTemporaryAsset(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	if !h.serveTemporaryAssetContent(c, backend, file, name, ct, size) {
+	purpose := service.TemporaryAssetPurposeReference
+	if backend == "oss" {
+		_ = h.db.QueryRowContext(c, `SELECT purpose FROM temporary_assets WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&purpose)
+	}
+	if !h.serveTemporaryAssetContent(c, backend, file, name, ct, size, purpose) {
 		return
 	}
 	_, _ = h.db.ExecContext(context.Background(), `UPDATE temporary_assets SET last_accessed_at=NOW() WHERE id=$1`, id)
 }
 
-func (h *AgentHandler) serveTemporaryAssetContent(c *gin.Context, backend, file, name, contentType string, size int64) bool {
+func (h *AgentHandler) serveTemporaryAssetContent(c *gin.Context, backend, file, name, contentType string, size int64, purposes ...string) bool {
+	if backend == "oss" {
+		purpose := service.TemporaryAssetPurposeReference
+		if len(purposes) > 0 && purposes[0] != "" {
+			purpose = purposes[0]
+		}
+		return h.serveOSSMedia(c, file, name, contentType, size, purpose)
+	}
 	if backend == "s3" {
 		if h.fileStorage != nil {
 			direct, err := h.fileStorage.GeneratedObjectURL(c.Request.Context(), file)
@@ -1464,64 +1494,92 @@ func canonicalMediaExtension(contentType string) string {
 }
 
 func (h *AgentHandler) CleanupExpired(ctx context.Context) (int64, error) {
-	tx, err := h.db.BeginTx(ctx, &sql.TxOptions{})
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT id,storage_backend,storage_key FROM temporary_assets WHERE GREATEST(expires_at,lease_until)<=NOW() AND deleted_at IS NULL ORDER BY GREATEST(expires_at,lease_until) LIMIT 200 FOR UPDATE SKIP LOCKED`)
-	if err != nil {
-		return 0, err
-	}
-	type expiredAsset struct {
-		id      uuid.UUID
-		backend string
-		key     string
-	}
-	assets := make([]expiredAsset, 0, 200)
-	for rows.Next() {
-		var asset expiredAsset
-		if err := rows.Scan(&asset.id, &asset.backend, &asset.key); err != nil {
-			_ = rows.Close()
-			return 0, err
-		}
-		assets = append(assets, asset)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return 0, err
-	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
-	var n int64
+	const (
+		cleanupBatchSize  = 200
+		cleanupMaxBatches = 20
+	)
+	var totalDeleted int64
 	store, storeErr := h.fileStorageObjectStore(ctx)
-	for _, asset := range assets {
-		if asset.backend == "s3" {
-			if storeErr != nil || store == nil {
+	var ossStore service.AliyunOSSStore
+	if h.fileStorage != nil {
+		if loaded, _, err := h.fileStorage.AliyunOSSStore(ctx); err == nil {
+			ossStore = loaded
+		}
+	}
+
+	for batch := 0; batch < cleanupMaxBatches; batch++ {
+		tx, err := h.db.BeginTx(ctx, &sql.TxOptions{})
+		if err != nil {
+			return totalDeleted, err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id,storage_backend,storage_key FROM temporary_assets WHERE GREATEST(expires_at,lease_until)<=NOW() AND deleted_at IS NULL ORDER BY GREATEST(expires_at,lease_until) LIMIT 200 FOR UPDATE SKIP LOCKED`)
+		if err != nil {
+			_ = tx.Rollback()
+			return totalDeleted, err
+		}
+		type expiredAsset struct {
+			id      uuid.UUID
+			backend string
+			key     string
+		}
+		assets := make([]expiredAsset, 0, cleanupBatchSize)
+		for rows.Next() {
+			var asset expiredAsset
+			if err := rows.Scan(&asset.id, &asset.backend, &asset.key); err != nil {
+				_ = rows.Close()
+				_ = tx.Rollback()
+				return totalDeleted, err
+			}
+			assets = append(assets, asset)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			_ = tx.Rollback()
+			return totalDeleted, err
+		}
+		if err := rows.Close(); err != nil {
+			_ = tx.Rollback()
+			return totalDeleted, err
+		}
+		var batchDeleted int64
+		for _, asset := range assets {
+			var delErr error
+			if asset.backend == "s3" {
+				if storeErr != nil || store == nil {
+					continue
+				}
+				delErr = store.Delete(ctx, asset.key)
+			} else if asset.backend == "oss" {
+				if ossStore == nil {
+					continue
+				}
+				delErr = ossStore.Delete(ctx, asset.key, false)
+			} else {
+				delErr = os.RemoveAll(filepath.Dir(asset.key))
+			}
+			if delErr != nil {
 				continue
 			}
-			err = store.Delete(ctx, asset.key)
-		} else {
-			err = os.RemoveAll(filepath.Dir(asset.key))
+			res, execErr := tx.ExecContext(ctx, `UPDATE temporary_assets SET deleted_at=NOW() WHERE id=$1 AND deleted_at IS NULL`, asset.id)
+			if execErr == nil {
+				x, _ := res.RowsAffected()
+				batchDeleted += x
+			}
 		}
-		if err != nil {
-			continue
+		if err := tx.Commit(); err != nil {
+			return totalDeleted, err
 		}
-		res, execErr := tx.ExecContext(ctx, `UPDATE temporary_assets SET deleted_at=NOW() WHERE id=$1 AND deleted_at IS NULL`, asset.id)
-		if execErr == nil {
-			x, _ := res.RowsAffected()
-			n += x
+		totalDeleted += batchDeleted
+		if len(assets) < cleanupBatchSize || batchDeleted == 0 {
+			break
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
 	}
 	if h.fileStorage != nil {
+		h.cleanupExpiredUploadIntents(ctx, ossStore)
 		if err := h.fileStorage.CleanupGeneratedStorageVersions(ctx); err != nil {
-			return n, err
+			return totalDeleted, err
 		}
 	}
 	_, _ = h.db.ExecContext(ctx, `DELETE FROM agent_generation_quotes WHERE expires_at<NOW()-INTERVAL '24 hours'`)
-	return n, nil
+	return totalDeleted, nil
 }

@@ -239,10 +239,14 @@ func (p *TemporaryAssetPublisher) PublishGeneratedImage(
 	}
 	stored := false
 	defer func() {
-		if backend == "s3" {
+		if backend == "s3" || backend == "oss" {
 			_ = os.RemoveAll(assetDir) //nolint:gosec // G703: configured storage root plus a generated UUID; removes only this upload's staging directory.
 			if !stored {
-				_ = runtime.Store.Delete(context.WithoutCancel(ctx), storageKey)
+				if backend == "oss" && runtime.OSSStore != nil {
+					_ = runtime.OSSStore.Delete(context.WithoutCancel(ctx), storageKey, false)
+				} else if backend == "s3" && runtime.Store != nil {
+					_ = runtime.Store.Delete(context.WithoutCancel(ctx), storageKey)
+				}
 			}
 		}
 	}()
@@ -400,10 +404,14 @@ func (p *TemporaryAssetPublisher) publishGeneratedVideo(
 	slog.Info("generated video stored", "asset_id", id.String(), "backend", backend, "bytes", sizeBytes, "duration_ms", time.Since(storeStarted).Milliseconds())
 	stored := false
 	defer func() {
-		if backend == "s3" {
+		if backend == "s3" || backend == "oss" {
 			_ = os.RemoveAll(assetDir) //nolint:gosec // G703: configured storage root plus a generated UUID; removes only this upload's staging directory.
 			if !stored {
-				_ = runtime.Store.Delete(context.WithoutCancel(ctx), storageKey)
+				if backend == "oss" && runtime.OSSStore != nil {
+					_ = runtime.OSSStore.Delete(context.WithoutCancel(ctx), storageKey, false)
+				} else if backend == "s3" && runtime.Store != nil {
+					_ = runtime.Store.Delete(context.WithoutCancel(ctx), storageKey)
+				}
 			}
 		}
 	}()
@@ -812,10 +820,13 @@ func (p *TemporaryAssetPublisher) RefreshGeneratedURL(ctx context.Context, owner
 	if len(parts) != 3 || parts[0] != "media" {
 		return raw, nil
 	}
-	var key string
-	err = p.db.QueryRowContext(ctx, `SELECT storage_key FROM temporary_assets WHERE id=$1 AND user_id=$2 AND api_key_id=$3 AND purpose='generated' AND deleted_at IS NULL AND expires_at>NOW()`, parts[1], owner.UserID, owner.APIKeyID).Scan(&key)
+	var backend, key, mimeType string
+	err = p.db.QueryRowContext(ctx, `SELECT storage_backend,storage_key,mime_type FROM temporary_assets WHERE id=$1 AND user_id=$2 AND api_key_id=$3 AND purpose='generated' AND deleted_at IS NULL AND expires_at>NOW()`, parts[1], owner.UserID, owner.APIKeyID).Scan(&backend, &key, &mimeType)
 	if err != nil {
 		return "", err
+	}
+	if backend == "oss" {
+		return p.fileStorage.PresignOSSObjectURL(ctx, key, TemporaryAssetPurposeGenerated, mimeType)
 	}
 	direct, err := p.fileStorage.GeneratedObjectURL(ctx, key)
 	if err != nil {

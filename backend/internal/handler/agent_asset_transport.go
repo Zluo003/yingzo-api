@@ -262,6 +262,18 @@ func (h *AgentHandler) ResolveTemporaryAssets(c *gin.Context) {
 		if backend == "local" {
 			info, err := os.Stat(path)
 			exists = err == nil && info.Mode().IsRegular() && info.Size() == item.Size
+		} else if backend == "oss" {
+			if h.fileStorage == nil {
+				c.Status(503)
+				return
+			}
+			ossStore, _, err := h.fileStorage.AliyunOSSStore(c)
+			if err != nil {
+				c.Status(503)
+				return
+			}
+			size, err := ossStore.Stat(c, path, false)
+			exists = err == nil && size == item.Size
 		} else {
 			store, err := h.fileStorageObjectStore(c)
 			if err != nil {

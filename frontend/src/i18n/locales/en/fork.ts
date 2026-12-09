@@ -353,6 +353,7 @@ export default {
         activeBytes: 'Storage used',
         localFiles: 'Local assets',
         s3Files: 'S3 assets',
+        ossFiles: 'Aliyun OSS assets',
         expiringWithin1Hour: 'Expiring within 1 hour',
         referenceFiles: 'Reference materials',
         referenceBytes: 'Reference storage',
@@ -365,8 +366,10 @@ export default {
         label: 'Storage backend',
         local: 'Local disk',
         s3: 'S3 object storage',
+        oss: 'Aliyun OSS (Native)',
         localHint: 'Assets are written to a local directory on this server, suitable for single-node deployments.',
         s3Hint: 'Assets are written to S3-compatible object storage; bucket, access key ID, and secret access key are required.',
+        ossHint: 'Stores assets natively in the unified Aliyun OSS private bucket with direct client upload and automatic expiry cleanup.',
         localDirLabel: 'Local asset directory (path inside the service)',
         localDirPlaceholder: 'Leave empty to use the default directory',
         localDirHint:

@@ -1,8 +1,14 @@
 import { apiClient } from '../client'
 
-export type DesktopUpdateBackend = 'local' | 'r2'
+export type DesktopUpdateBackend = 'local' | 'r2' | 'oss'
 export type DesktopUpdatePlatform = 'win32' | 'darwin'
 export type DesktopUpdateArch = 'x64' | 'arm64' | 'universal'
+
+export interface DesktopUpdateOSSConfig {
+  prefix: string
+  upload_accelerate: boolean
+  download_accelerate: boolean
+}
 
 export interface DesktopUpdateR2Config {
   endpoint: string
@@ -21,7 +27,9 @@ export interface DesktopUpdateStorage {
   effective_local_dir: string
   public_base_url: string
   secret_access_key_configured: boolean
+  oss_configured?: boolean
   r2: DesktopUpdateR2Config
+  oss?: DesktopUpdateOSSConfig
 }
 
 export interface DesktopRelease {

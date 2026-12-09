@@ -73,8 +73,16 @@ type FileStorageConfig struct {
 	//
 	// 用指针是为了区分"没配置过"（nil，升级上来的老配置，按默认 10% 补齐）和"显式配
 	// 成 0%"（不留冗余，占用到上限才开始清理）——两者行为不同，不能被默认值吃掉。
-	CapacityReservePercent *int           `json:"capacity_reserve_percent"`
-	S3                     BackupS3Config `json:"s3"`
+	CapacityReservePercent *int                 `json:"capacity_reserve_percent"`
+	S3                     BackupS3Config       `json:"s3"`
+	OSS                    FileStorageOSSConfig `json:"oss"`
+}
+
+// FileStorageOSSConfig 控制参考素材使用全局统一阿里云 OSS 时的目录前缀与传输加速开关。
+type FileStorageOSSConfig struct {
+	Prefix             string `json:"prefix"`
+	UploadAccelerate   bool   `json:"upload_accelerate"`
+	UpstreamAccelerate bool   `json:"upstream_accelerate"`
 }
 
 type FileStorageUsage struct {
@@ -82,6 +90,7 @@ type FileStorageUsage struct {
 	ActiveBytes         int64 `json:"active_bytes"`
 	LocalFiles          int64 `json:"local_files"`
 	S3Files             int64 `json:"s3_files"`
+	OSSFiles            int64 `json:"oss_files"`
 	ExpiringWithin1Hour int64 `json:"expiring_within_1_hour"`
 	// 按类别拆分，便于对照各自的容量预算。
 	ReferenceFiles int64 `json:"reference_files"`
@@ -105,8 +114,10 @@ type FileStorageSettings struct {
 }
 
 type FileStorageRuntime struct {
-	Config FileStorageConfig
-	Store  BackupObjectStore
+	Config    FileStorageConfig
+	Store     BackupObjectStore
+	OSSStore  AliyunOSSStore
+	OSSConfig AliyunOSSConfig
 }
 
 type FileStorageService struct {
@@ -115,11 +126,28 @@ type FileStorageService struct {
 	settingRepo      SettingRepository
 	encryptor        SecretEncryptor
 	storeFactory     BackupObjectStoreFactory
+	aliyunOSS        *AliyunOSSService
 	defaultLocalPath string
 
 	storeMu          sync.Mutex
 	storeFingerprint string
 	store            BackupObjectStore
+}
+
+// SetAliyunOSSService 绑定全局统一的阿里云 OSS 配置服务，供参考素材与生成产物共用。
+func (s *FileStorageService) SetAliyunOSSService(ossService *AliyunOSSService) {
+	if s == nil {
+		return
+	}
+	s.aliyunOSS = ossService
+}
+
+// AliyunOSSStore 返回当前全局统一阿里云 OSS 的客户端实例及配置。
+func (s *FileStorageService) AliyunOSSStore(ctx context.Context) (AliyunOSSStore, AliyunOSSConfig, error) {
+	if s == nil || s.aliyunOSS == nil {
+		return nil, AliyunOSSConfig{}, errors.New("阿里云 OSS 服务未配置")
+	}
+	return s.aliyunOSS.Store(ctx)
 }
 
 func NewFileStorageService(
@@ -365,7 +393,26 @@ func (s *FileStorageService) Runtime(ctx context.Context) (*FileStorageRuntime, 
 			return nil, err
 		}
 	}
-	return &FileStorageRuntime{Config: cfg, Store: &versionedAssetStore{service: s, legacy: store}}, nil
+	var ossStore AliyunOSSStore
+	var ossCfg AliyunOSSConfig
+	needOSS := cfg.Backend == "oss" || (cfg.Generated != nil && cfg.Generated.Backend == "oss")
+	if s.aliyunOSS != nil {
+		loadedStore, loadedCfg, ossErr := s.aliyunOSS.Store(ctx)
+		if ossErr == nil {
+			ossStore = loadedStore
+			ossCfg = loadedCfg
+		} else if needOSS {
+			return nil, ossErr
+		}
+	} else if needOSS {
+		return nil, errors.New("阿里云 OSS 服务未配置")
+	}
+	return &FileStorageRuntime{
+		Config:    cfg,
+		Store:     &versionedAssetStore{service: s, legacy: store},
+		OSSStore:  ossStore,
+		OSSConfig: ossCfg,
+	}, nil
 }
 
 func (s *FileStorageService) EffectivePublicBaseURL(ctx context.Context, fallback string) (string, error) {
@@ -388,6 +435,7 @@ func (s *FileStorageService) Usage(ctx context.Context) (FileStorageUsage, error
 		SELECT COUNT(*), COALESCE(SUM(size_bytes),0),
 			COUNT(*) FILTER (WHERE storage_backend='local'),
 			COUNT(*) FILTER (WHERE storage_backend='s3'),
+			COUNT(*) FILTER (WHERE storage_backend='oss'),
 			COUNT(*) FILTER (WHERE expires_at<=NOW()+INTERVAL '1 hour'),
 			COUNT(*) FILTER (WHERE purpose='`+TemporaryAssetPurposeReference+`'),
 			COALESCE(SUM(size_bytes) FILTER (WHERE purpose='`+TemporaryAssetPurposeReference+`'),0),
@@ -396,7 +444,7 @@ func (s *FileStorageService) Usage(ctx context.Context) (FileStorageUsage, error
 		FROM temporary_assets
 		WHERE deleted_at IS NULL AND expires_at>NOW()
 	`).Scan(
-		&usage.ActiveFiles, &usage.ActiveBytes, &usage.LocalFiles, &usage.S3Files, &usage.ExpiringWithin1Hour,
+		&usage.ActiveFiles, &usage.ActiveBytes, &usage.LocalFiles, &usage.S3Files, &usage.OSSFiles, &usage.ExpiringWithin1Hour,
 		&usage.ReferenceFiles, &usage.ReferenceBytes, &usage.GeneratedFiles, &usage.GeneratedBytes,
 	)
 	return usage, err
@@ -541,6 +589,9 @@ func defaultFileStorageConfig() FileStorageConfig {
 			Region: "auto",
 			Prefix: "model-assets/",
 		},
+		OSS: FileStorageOSSConfig{
+			Prefix: "references/",
+		},
 	}
 }
 
@@ -555,8 +606,8 @@ func normalizeFileStorageConfig(input FileStorageConfig) (FileStorageConfig, err
 	if input.Backend == "" {
 		input.Backend = "local"
 	}
-	if input.Backend != "local" && input.Backend != "s3" {
-		return FileStorageConfig{}, errors.New("backend must be local or s3")
+	if input.Backend != "local" && input.Backend != "s3" && input.Backend != "oss" {
+		return FileStorageConfig{}, errors.New("backend must be local, s3, or oss")
 	}
 	if strings.TrimSpace(input.LocalDir) != "" {
 		normalized, err := normalizeFileStorageLocalDir(input.LocalDir)
@@ -638,6 +689,11 @@ func normalizeFileStorageConfig(input FileStorageConfig) (FileStorageConfig, err
 	if input.Backend == "s3" && !input.S3.IsConfigured() {
 		return FileStorageConfig{}, errors.New("S3 backend requires bucket, access key ID, and secret access key")
 	}
+	ossPrefix, err := normalizeAliyunOSSPrefix(input.OSS.Prefix, "references/", true)
+	if err != nil {
+		return FileStorageConfig{}, err
+	}
+	input.OSS.Prefix = ossPrefix
 	var generatedErr error
 	input.Generated, generatedErr = normalizeGeneratedStorage(input.Generated)
 	if generatedErr != nil {
@@ -809,6 +865,14 @@ func (s *FileStorageService) testConfig(ctx context.Context, cfg FileStorageConf
 			return fmt.Errorf("close local storage test file: %w", closeErr)
 		}
 		return os.Remove(name)
+	}
+	if cfg.Backend == "oss" {
+		if s.aliyunOSS == nil {
+			return errors.New("阿里云 OSS 服务未初始化")
+		}
+		requireAccelerate := cfg.OSS.UploadAccelerate || cfg.OSS.UpstreamAccelerate
+		_, err := s.aliyunOSS.TestActiveConnection(ctx, requireAccelerate)
+		return err
 	}
 	if s.storeFactory == nil {
 		return errors.New("file storage object store factory is unavailable")

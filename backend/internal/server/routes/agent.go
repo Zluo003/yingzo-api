@@ -20,6 +20,8 @@ func RegisterAgentRoutes(r *gin.Engine, v1 *gin.RouterGroup, h *handler.Handlers
 	g.GET("/generation/estimates/:id", h.Agent.GetGenerationEstimate)
 	g.POST("/assets", h.Agent.UploadTemporaryAsset)
 	g.POST("/assets/resolve", h.Agent.ResolveTemporaryAssets)
+	g.POST("/assets/upload-intent", h.Agent.CreateTemporaryAssetUploadIntent)
+	g.POST("/assets/commit", h.Agent.CommitTemporaryAssetUpload)
 	g.GET("/film-style-templates", h.Agent.ListFilmStyleTemplates)
 	g.GET("/film-style-templates/:id/preview", h.Agent.ServeFilmStylePreview)
 

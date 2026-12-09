@@ -605,6 +605,34 @@ func ProvideImageTaskService(store ImageTaskStore, settings *ImageStorageSetting
 	return NewImageTaskServiceWithResolver(store, settings.Resolver(), defaultImageTaskTTL, defaultImageTaskExecutionTimeout)
 }
 
+// ProvideFileStorageService constructs FileStorageService and attaches the unified Aliyun OSS service.
+func ProvideFileStorageService(
+	db *sql.DB,
+	settingRepo SettingRepository,
+	encryptor SecretEncryptor,
+	storeFactory BackupObjectStoreFactory,
+	aliyunOSS *AliyunOSSService,
+	cfg *config.Config,
+) *FileStorageService {
+	svc := NewFileStorageService(db, settingRepo, encryptor, storeFactory, cfg)
+	svc.SetAliyunOSSService(aliyunOSS)
+	return svc
+}
+
+// ProvideDesktopUpdateService constructs DesktopUpdateService and attaches the unified Aliyun OSS service.
+func ProvideDesktopUpdateService(
+	db *sql.DB,
+	settingRepo SettingRepository,
+	encryptor SecretEncryptor,
+	storeFactory BackupObjectStoreFactory,
+	aliyunOSS *AliyunOSSService,
+	cfg *config.Config,
+) *DesktopUpdateService {
+	svc := NewDesktopUpdateService(db, settingRepo, encryptor, storeFactory, cfg)
+	svc.SetAliyunOSSService(aliyunOSS)
+	return svc
+}
+
 // ProvideBackupService creates and starts BackupService
 func ProvideBackupService(
 	settingRepo SettingRepository,
@@ -857,12 +885,13 @@ var ProviderSet = wire.NewSet(
 	ProvideOllamaCloudUsageService,
 	ProvideSettingService,
 	NewDataManagementService,
-	NewFileStorageService,
+	NewAliyunOSSService,
+	ProvideFileStorageService,
 	NewTemporaryAssetPublisher,
 	wire.Bind(new(OpenAIImageResultPublisher), new(*TemporaryAssetPublisher)),
 	wire.Bind(new(VideoResultPublisher), new(*TemporaryAssetPublisher)),
 	ProvideBackupService,
-	NewDesktopUpdateService,
+	ProvideDesktopUpdateService,
 	ProvideOpsSystemLogSink,
 	ProvideOpsService,
 	ProvideOpsIngressRejectAggregator,

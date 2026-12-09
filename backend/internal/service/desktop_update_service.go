@@ -35,10 +35,18 @@ const (
 var ErrDesktopReleaseExists = infraerrors.Conflict("DESKTOP_UPDATE_VERSION_EXISTS", "该平台和架构的版本号已存在，请使用新版本号")
 
 type DesktopUpdateStorageConfig struct {
-	Backend       string                `json:"backend"`
-	LocalDir      string                `json:"local_dir"`
-	PublicBaseURL string                `json:"public_base_url"`
-	R2            DesktopUpdateR2Config `json:"r2"`
+	Backend       string                 `json:"backend"`
+	LocalDir      string                 `json:"local_dir"`
+	PublicBaseURL string                 `json:"public_base_url"`
+	R2            DesktopUpdateR2Config  `json:"r2"`
+	OSS           DesktopUpdateOSSConfig `json:"oss"`
+}
+
+// DesktopUpdateOSSConfig 控制桌面客户端安装包使用全局统一阿里云 OSS 时的前缀与上传/下载加速开关。
+type DesktopUpdateOSSConfig struct {
+	Prefix             string `json:"prefix"`
+	UploadAccelerate   bool   `json:"upload_accelerate"`
+	DownloadAccelerate bool   `json:"download_accelerate"`
 }
 
 type DesktopUpdateR2Config struct {
@@ -53,12 +61,14 @@ type DesktopUpdateR2Config struct {
 }
 
 type DesktopUpdateStorageView struct {
-	Backend                   string                `json:"backend"`
-	LocalDir                  string                `json:"local_dir"`
-	EffectiveLocalDir         string                `json:"effective_local_dir"`
-	PublicBaseURL             string                `json:"public_base_url"`
-	SecretAccessKeyConfigured bool                  `json:"secret_access_key_configured"`
-	R2                        DesktopUpdateR2Config `json:"r2"`
+	Backend                   string                 `json:"backend"`
+	LocalDir                  string                 `json:"local_dir"`
+	EffectiveLocalDir         string                 `json:"effective_local_dir"`
+	PublicBaseURL             string                 `json:"public_base_url"`
+	SecretAccessKeyConfigured bool                   `json:"secret_access_key_configured"`
+	OSSConfigured             bool                   `json:"oss_configured"`
+	R2                        DesktopUpdateR2Config  `json:"r2"`
+	OSS                       DesktopUpdateOSSConfig `json:"oss"`
 }
 
 type DesktopRelease struct {
@@ -112,8 +122,17 @@ type DesktopUpdateService struct {
 	settingRepo  SettingRepository
 	encryptor    SecretEncryptor
 	storeFactory BackupObjectStoreFactory
+	aliyunOSS    *AliyunOSSService
 	defaultDir   string
 	uploadQueue  *DesktopUploadQueue
+}
+
+// SetAliyunOSSService 注入全局统一的阿里云 OSS 配置服务。
+func (s *DesktopUpdateService) SetAliyunOSSService(ossService *AliyunOSSService) {
+	if s == nil {
+		return
+	}
+	s.aliyunOSS = ossService
 }
 
 func NewDesktopUpdateService(db *sql.DB, settingRepo SettingRepository, encryptor SecretEncryptor, storeFactory BackupObjectStoreFactory, cfg *config.Config) *DesktopUpdateService {
@@ -138,13 +157,21 @@ func (s *DesktopUpdateService) GetStorage(ctx context.Context) (*DesktopUpdateSt
 	if err != nil {
 		return nil, err
 	}
+	ossConfigured := false
+	if s.aliyunOSS != nil {
+		if ossCfg, ossErr := s.aliyunOSS.LoadConfig(ctx); ossErr == nil {
+			ossConfigured = ossCfg.IsConfigured()
+		}
+	}
 	view := DesktopUpdateStorageView{
 		Backend:                   cfg.Backend,
 		LocalDir:                  cfg.LocalDir,
 		EffectiveLocalDir:         s.effectiveLocalDir(cfg),
 		PublicBaseURL:             effectivePublicBaseURL(cfg),
 		SecretAccessKeyConfigured: strings.TrimSpace(cfg.R2.SecretAccessKey) != "",
+		OSSConfigured:             ossConfigured,
 		R2:                        cfg.R2,
+		OSS:                       cfg.OSS,
 	}
 	view.R2.SecretAccessKey = ""
 	return &view, nil
@@ -162,6 +189,13 @@ func (s *DesktopUpdateService) UpdateStorage(ctx context.Context, input DesktopU
 	if normalized.Backend == "local" {
 		if err := os.MkdirAll(s.effectiveLocalDir(normalized), 0o750); err != nil {
 			return nil, infraerrors.BadRequest("DESKTOP_UPDATE_LOCAL_DIR_UNAVAILABLE", err.Error())
+		}
+	} else if normalized.Backend == "oss" {
+		if s.aliyunOSS == nil {
+			return nil, infraerrors.BadRequest("DESKTOP_UPDATE_OSS_UNAVAILABLE", "阿里云 OSS 服务未初始化")
+		}
+		if _, _, err := s.aliyunOSS.Store(ctx); err != nil {
+			return nil, infraerrors.BadRequest("DESKTOP_UPDATE_OSS_NOT_CONFIGURED", err.Error())
 		}
 	}
 	if normalized.R2.SecretAccessKey != "" {
@@ -202,6 +236,15 @@ func (s *DesktopUpdateService) TestStorage(ctx context.Context, input DesktopUpd
 	if normalized.Backend == "local" {
 		if err := os.MkdirAll(s.effectiveLocalDir(normalized), 0o750); err != nil {
 			return infraerrors.BadRequest("DESKTOP_UPDATE_LOCAL_DIR_UNAVAILABLE", err.Error())
+		}
+		return nil
+	}
+	if normalized.Backend == "oss" {
+		if s.aliyunOSS == nil {
+			return infraerrors.BadRequest("DESKTOP_UPDATE_OSS_UNAVAILABLE", "阿里云 OSS 服务未初始化")
+		}
+		if _, err := s.aliyunOSS.TestActiveConnection(ctx, normalized.OSS.UploadAccelerate || normalized.OSS.DownloadAccelerate); err != nil {
+			return infraerrors.BadRequest("DESKTOP_UPDATE_OSS_UNAVAILABLE", err.Error())
 		}
 		return nil
 	}
@@ -284,6 +327,8 @@ func (s *DesktopUpdateService) CreateFromFiles(ctx context.Context, input Deskto
 	releaseKey := path.Join(input.Version, input.Platform, input.Arch, id.String())
 	if cfg.Backend == "r2" {
 		releaseKey = path.Join(strings.Trim(cfg.R2.Prefix, "/"), releaseKey)
+	} else if cfg.Backend == "oss" {
+		releaseKey = path.Join(strings.Trim(cfg.OSS.Prefix, "/"), releaseKey)
 	}
 	storageKey := path.Join(releaseKey, filename)
 	metadataKey := storageKey + ".yml"
@@ -298,27 +343,26 @@ func (s *DesktopUpdateService) CreateFromFiles(ctx context.Context, input Deskto
 	if installerPath != "" {
 		installerInfo, statErr := os.Stat(installerPath)
 		if statErr != nil || !installerInfo.Mode().IsRegular() || installerInfo.Size() <= 0 {
-			_ = s.deleteObject(ctx, cfg, storageKey)
+			_ = s.deleteObject(ctx, cfg, cfg.Backend, storageKey)
 			return nil, infraerrors.BadRequest("DESKTOP_UPDATE_INSTALLER_INVALID", "首次安装包为空或不可读取")
 		}
 		installerFilename = filepath.Base(strings.ReplaceAll(input.InstallerFilename, "\\", "/"))
 		installerSHA256, installerSHA512, err = hashFile(installerPath)
 		if err != nil {
-			_ = s.deleteObject(ctx, cfg, storageKey)
+			_ = s.deleteObject(ctx, cfg, cfg.Backend, storageKey)
 			return nil, err
 		}
 		installerStorageKey = path.Join(releaseKey, "installer", installerFilename)
 		if err := s.storePackage(ctx, cfg, installerStorageKey, installerPath); err != nil {
-			_ = s.deleteObject(ctx, cfg, storageKey)
+			_ = s.deleteObject(ctx, cfg, cfg.Backend, storageKey)
 			return nil, err
 		}
 		installerSize = installerInfo.Size()
 	}
 	base := effectivePublicBaseURL(cfg)
-	if cfg.Backend == "r2" {
-		// R2 packages are either served from the configured custom domain or
-		// through the fixed public update service, which can issue a presigned
-		// URL. The service domain is independent from the R2 object domain.
+	if cfg.Backend == "r2" || cfg.Backend == "oss" {
+		// R2/OSS packages are served via the fixed public update service so
+		// download acceleration toggles take effect immediately for all releases.
 		base = desktopUpdatePublicBaseURL
 	}
 	downloadURL := fmt.Sprintf("%s/v1/updates/download/%s", strings.TrimRight(base, "/"), id.String())
@@ -332,9 +376,9 @@ func (s *DesktopUpdateService) CreateFromFiles(ctx context.Context, input Deskto
 	metadataURL := fmt.Sprintf("%s/v1/updates/metadata/%s", strings.TrimRight(desktopUpdatePublicBaseURL, "/"), id.String())
 	_, err = s.db.ExecContext(ctx, `INSERT INTO yingzo_desktop_releases (id,version,platform,arch,status,package_filename,storage_backend,storage_key,metadata_key,package_size_bytes,sha256,sha512,release_notes,download_url,metadata_url,installer_filename,installer_storage_key,installer_size_bytes,installer_sha256,installer_sha512,installer_download_url,created_by) VALUES ($1,$2,$3,$4,'draft',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`, id, input.Version, input.Platform, input.Arch, filename, cfg.Backend, storageKey, metadataKey, info.Size(), sha256Hex, sha512Base64, input.ReleaseNotes, downloadURL, metadataURL, installerFilename, installerStorageKey, installerSize, installerSHA256, installerSHA512, installerURL, actorID)
 	if err != nil {
-		_ = s.deleteObject(ctx, cfg, storageKey)
+		_ = s.deleteObject(ctx, cfg, cfg.Backend, storageKey)
 		if installerStorageKey != storageKey {
-			_ = s.deleteObject(ctx, cfg, installerStorageKey)
+			_ = s.deleteObject(ctx, cfg, cfg.Backend, installerStorageKey)
 		}
 		var sqlError interface{ SQLState() string }
 		if errors.As(err, &sqlError) && sqlError.SQLState() == "23505" {
@@ -348,9 +392,9 @@ func (s *DesktopUpdateService) CreateFromFiles(ctx context.Context, input Deskto
 	}
 	metadata := generateDesktopUpdateMetadata(item)
 	if err := s.storeMetadata(ctx, cfg, metadataKey, metadata); err != nil {
-		_ = s.deleteObject(ctx, cfg, storageKey)
+		_ = s.deleteObject(ctx, cfg, cfg.Backend, storageKey)
 		if installerStorageKey != storageKey {
-			_ = s.deleteObject(ctx, cfg, installerStorageKey)
+			_ = s.deleteObject(ctx, cfg, cfg.Backend, installerStorageKey)
 		}
 		_, _ = s.db.ExecContext(ctx, `DELETE FROM yingzo_desktop_releases WHERE id=$1`, id)
 		return nil, err
@@ -418,14 +462,14 @@ func (s *DesktopUpdateService) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.deleteObject(ctx, cfg, item.StorageKey); err != nil {
+	if err := s.deleteObject(ctx, cfg, item.StorageBackend, item.StorageKey); err != nil {
 		return err
 	}
-	if err := s.deleteObject(ctx, cfg, item.MetadataKey); err != nil {
+	if err := s.deleteObject(ctx, cfg, item.StorageBackend, item.MetadataKey); err != nil {
 		return err
 	}
 	if item.InstallerStorageKey != "" && item.InstallerStorageKey != item.StorageKey {
-		if err := s.deleteObject(ctx, cfg, item.InstallerStorageKey); err != nil {
+		if err := s.deleteObject(ctx, cfg, item.StorageBackend, item.InstallerStorageKey); err != nil {
 			return err
 		}
 	}
@@ -518,9 +562,28 @@ func (s *DesktopUpdateService) RedirectURL(ctx context.Context, id string, artif
 	if item.Status != "published" {
 		return "", infraerrors.NotFound("DESKTOP_UPDATE_NOT_FOUND", "没有已发布的升级包")
 	}
-	key, _, err := desktopReleaseArtifact(item, artifact...)
+	key, filename, err := desktopReleaseArtifact(item, artifact...)
 	if err != nil {
 		return "", err
+	}
+	if item.StorageBackend == "oss" {
+		cfg, err := s.loadStorage(ctx)
+		if err != nil {
+			return "", err
+		}
+		if s.aliyunOSS == nil {
+			return "", errors.New("阿里云 OSS 服务未初始化")
+		}
+		store, _, err := s.aliyunOSS.Store(ctx)
+		if err != nil {
+			return "", err
+		}
+		disposition := fmt.Sprintf("attachment; filename=%q", strings.ReplaceAll(filename, `"`, ""))
+		return store.PresignGet(ctx, key, AliyunOSSPresignOptions{
+			Accelerate:         cfg.OSS.DownloadAccelerate,
+			Expiry:             30 * time.Minute,
+			ContentDisposition: disposition,
+		})
 	}
 	if item.StorageBackend == "r2" {
 		cfg, err := s.loadStorage(ctx)
@@ -540,7 +603,17 @@ func (s *DesktopUpdateService) RedirectURL(ctx context.Context, id string, artif
 }
 
 func (s *DesktopUpdateService) refreshReleaseDownloadURL(ctx context.Context, item *DesktopRelease) error {
-	if item == nil || item.StorageBackend != "r2" {
+	if item == nil {
+		return nil
+	}
+	if item.StorageBackend == "oss" {
+		item.DownloadURL = fmt.Sprintf("%s/v1/updates/download/%s", desktopUpdatePublicBaseURL, item.ID)
+		if item.InstallerStorageKey != "" {
+			item.InstallerURL = fmt.Sprintf("%s/v1/updates/download/%s?artifact=installer", desktopUpdatePublicBaseURL, item.ID)
+		}
+		return nil
+	}
+	if item.StorageBackend != "r2" {
 		return nil
 	}
 	cfg, err := s.loadStorage(ctx)
@@ -588,6 +661,25 @@ func (s *DesktopUpdateService) OpenPackage(ctx context.Context, id string, artif
 		}
 		item.PackageFilename = filename
 		return file, item, nil
+	}
+	if item.StorageBackend == "oss" {
+		cfg, err := s.loadStorage(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if s.aliyunOSS == nil {
+			return nil, nil, errors.New("阿里云 OSS 服务未初始化")
+		}
+		store, _, err := s.aliyunOSS.Store(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		body, err := store.Download(ctx, key, cfg.OSS.DownloadAccelerate)
+		if err != nil {
+			return nil, nil, err
+		}
+		item.PackageFilename = filename
+		return body, item, nil
 	}
 	cfg, err := s.loadStorage(ctx)
 	if err != nil {
@@ -672,7 +764,13 @@ func (s *DesktopUpdateService) latest(ctx context.Context, platform, arch string
 }
 
 func (s *DesktopUpdateService) loadStorage(ctx context.Context) (DesktopUpdateStorageConfig, error) {
-	cfg := DesktopUpdateStorageConfig{Backend: "local", LocalDir: s.defaultDir, PublicBaseURL: desktopUpdatePublicBaseURL, R2: DesktopUpdateR2Config{Region: "auto", Prefix: desktopUpdateDefaultPrefix}}
+	cfg := DesktopUpdateStorageConfig{
+		Backend:       "local",
+		LocalDir:      s.defaultDir,
+		PublicBaseURL: desktopUpdatePublicBaseURL,
+		R2:            DesktopUpdateR2Config{Region: "auto", Prefix: desktopUpdateDefaultPrefix},
+		OSS:           DesktopUpdateOSSConfig{Prefix: desktopUpdateDefaultPrefix},
+	}
 	if s.settingRepo == nil {
 		return cfg, nil
 	}
@@ -705,8 +803,8 @@ func normalizeDesktopUpdateStorage(cfg DesktopUpdateStorageConfig, defaultDir st
 	if cfg.Backend == "" {
 		cfg.Backend = "local"
 	}
-	if cfg.Backend != "local" && cfg.Backend != "r2" {
-		return cfg, errors.New("backend must be local or r2")
+	if cfg.Backend != "local" && cfg.Backend != "r2" && cfg.Backend != "oss" {
+		return cfg, errors.New("backend must be local, r2, or oss")
 	}
 	if strings.TrimSpace(cfg.LocalDir) == "" {
 		cfg.LocalDir = defaultDir
@@ -740,6 +838,11 @@ func normalizeDesktopUpdateStorage(cfg DesktopUpdateStorageConfig, defaultDir st
 			return cfg, errors.New("r2.custom_domain must be an http or https URL without query or fragment")
 		}
 	}
+	ossPrefix, err := normalizeAliyunOSSPrefix(cfg.OSS.Prefix, desktopUpdateDefaultPrefix, false)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.OSS.Prefix = ossPrefix
 	if cfg.Backend == "r2" && (cfg.R2.Endpoint == "" || cfg.R2.Bucket == "" || cfg.R2.AccessKeyID == "" || cfg.R2.SecretAccessKey == "") {
 		return cfg, errors.New("R2 endpoint, bucket, access key and secret key are required")
 	}
@@ -791,6 +894,17 @@ func (s *DesktopUpdateService) storeForConfig(ctx context.Context, cfg DesktopUp
 }
 
 func (s *DesktopUpdateService) storePackage(ctx context.Context, cfg DesktopUpdateStorageConfig, key, filePath string) error {
+	if cfg.Backend == "oss" {
+		if s.aliyunOSS == nil {
+			return errors.New("阿里云 OSS 服务未初始化")
+		}
+		store, _, err := s.aliyunOSS.Store(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = store.UploadFile(ctx, key, filePath, "application/octet-stream", cfg.OSS.UploadAccelerate)
+		return err
+	}
 	if cfg.Backend == "r2" {
 		store, err := s.storeForConfig(ctx, cfg)
 		if err != nil {
@@ -821,6 +935,17 @@ func (s *DesktopUpdateService) storePackage(ctx context.Context, cfg DesktopUpda
 }
 
 func (s *DesktopUpdateService) storeMetadata(ctx context.Context, cfg DesktopUpdateStorageConfig, key string, data []byte) error {
+	if cfg.Backend == "oss" {
+		if s.aliyunOSS == nil {
+			return errors.New("阿里云 OSS 服务未初始化")
+		}
+		store, _, err := s.aliyunOSS.Store(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = store.Upload(ctx, key, strings.NewReader(string(data)), "text/yaml; charset=utf-8", cfg.OSS.UploadAccelerate)
+		return err
+	}
 	if cfg.Backend == "r2" {
 		store, err := s.storeForConfig(ctx, cfg)
 		if err != nil {
@@ -839,8 +964,21 @@ func (s *DesktopUpdateService) storeMetadata(ctx context.Context, cfg DesktopUpd
 	return os.WriteFile(dest, data, 0o640)
 }
 
-func (s *DesktopUpdateService) deleteObject(ctx context.Context, cfg DesktopUpdateStorageConfig, key string) error {
-	if cfg.Backend == "r2" {
+func (s *DesktopUpdateService) deleteObject(ctx context.Context, cfg DesktopUpdateStorageConfig, backend, key string) error {
+	if backend == "" {
+		backend = cfg.Backend
+	}
+	if backend == "oss" {
+		if s.aliyunOSS == nil {
+			return errors.New("阿里云 OSS 服务未初始化")
+		}
+		store, _, err := s.aliyunOSS.Store(ctx)
+		if err != nil {
+			return err
+		}
+		return store.Delete(ctx, key, false)
+	}
+	if backend == "r2" {
 		store, err := s.storeForConfig(ctx, cfg)
 		if err != nil {
 			return err

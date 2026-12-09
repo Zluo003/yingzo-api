@@ -145,10 +145,14 @@ func (p *TemporaryAssetPublisher) PublishGeneratedMusic(
 	}
 	stored := false
 	defer func() {
-		if backend == "s3" {
+		if backend == "s3" || backend == "oss" {
 			_ = os.RemoveAll(assetDir) //nolint:gosec // G703: configured storage root plus a generated UUID; removes only this upload's staging directory.
 			if !stored {
-				_ = runtime.Store.Delete(context.WithoutCancel(ctx), storageKey)
+				if backend == "oss" && runtime.OSSStore != nil {
+					_ = runtime.OSSStore.Delete(context.WithoutCancel(ctx), storageKey, false)
+				} else if backend == "s3" && runtime.Store != nil {
+					_ = runtime.Store.Delete(context.WithoutCancel(ctx), storageKey)
+				}
 			}
 		}
 	}()

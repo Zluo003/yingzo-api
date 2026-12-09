@@ -353,6 +353,7 @@ export default {
         activeBytes: '占用空间',
         localFiles: '本地素材数',
         s3Files: 'S3 素材数',
+        ossFiles: 'OSS 素材数',
         expiringWithin1Hour: '1 小时内到期',
         referenceFiles: '参考素材数',
         referenceBytes: '参考素材占用',
@@ -365,8 +366,10 @@ export default {
         label: '存储后端',
         local: '本地磁盘',
         s3: 'S3 对象存储',
+        oss: '阿里云 OSS（原生）',
         localHint: '素材写入服务器本地目录，适合单机部署。',
         s3Hint: '素材写入 S3 兼容对象存储；需要填写 Bucket、Access Key ID 和 Secret Access Key。',
+        ossHint: '使用上方统一的阿里云 OSS 原生接口存储（私有读写，客户端支持直传 OSS，按保留时长自动到期删除）。',
         localDirLabel: '本地素材目录（服务进程内路径）',
         localDirPlaceholder: '留空使用默认目录',
         localDirHint:

@@ -68,7 +68,7 @@ func (s *FileStorageService) EnforceTemporaryAssetCapacity(ctx context.Context, 
 			return evicted, nil
 		}
 		// 第一优先：删未租用的素材，绝不影响正在被下游/上游读取的文件。
-		freed, err := s.evictTemporaryAssets(ctx, runtime.Store, purpose, temporaryAssetCapacityEvictionBatch, needed, false)
+		freed, err := s.evictTemporaryAssets(ctx, runtime.Store, runtime.OSSStore, purpose, temporaryAssetCapacityEvictionBatch, needed, false)
 		if err != nil {
 			return evicted, err
 		}
@@ -76,7 +76,7 @@ func (s *FileStorageService) EnforceTemporaryAssetCapacity(ctx context.Context, 
 		if freed < needed {
 			// 兜底：配额全被最近上传的素材（仍带租约）占满时，继续删最老的那些。
 			// 否则容量一满就会变成"拒绝写入"，而把交付物挡在门外比提前清掉旧文件更糟。
-			extra, err := s.evictTemporaryAssets(ctx, runtime.Store, purpose, temporaryAssetCapacityEvictionBatch, needed-freed, true)
+			extra, err := s.evictTemporaryAssets(ctx, runtime.Store, runtime.OSSStore, purpose, temporaryAssetCapacityEvictionBatch, needed-freed, true)
 			if err != nil {
 				return evicted, err
 			}
@@ -135,7 +135,7 @@ func (s *FileStorageService) activeTemporaryAssetBytes(ctx context.Context, purp
 //
 // 每删掉一条就重新判断是否已经够用：批次上限只是单次查询上限，不能因为凑一批就
 // 把远超所需的素材一起清掉。删除失败的条目跳过，留给下一轮或过期清理处理。
-func (s *FileStorageService) evictTemporaryAssets(ctx context.Context, store BackupObjectStore, purpose string, limit int, needed int64, includeLeased bool) (int64, error) {
+func (s *FileStorageService) evictTemporaryAssets(ctx context.Context, store BackupObjectStore, ossStore AliyunOSSStore, purpose string, limit int, needed int64, includeLeased bool) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -196,6 +196,13 @@ func (s *FileStorageService) evictTemporaryAssets(ctx context.Context, store Bac
 				continue
 			}
 			if err := store.Delete(ctx, candidate.key); err != nil {
+				continue
+			}
+		} else if candidate.backend == "oss" {
+			if ossStore == nil {
+				continue
+			}
+			if err := ossStore.Delete(ctx, candidate.key, false); err != nil {
 				continue
 			}
 		} else if err := os.RemoveAll(filepath.Dir(candidate.key)); err != nil {

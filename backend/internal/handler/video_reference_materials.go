@@ -104,12 +104,19 @@ func (h *VideoHandler) resolveVideoReferenceMaterials(c *gin.Context, apiKey *se
 			rawURL = strings.TrimSpace(stringValue(urlObject["url"]))
 		}
 
-		// 平台素材库里的地址：URL 不动，时长以素材行里的探测结果为准。
+		// 平台素材库里的地址：校验归属并续租；若存储在阿里云 OSS，替换为带签名的直连
+		// URL（按“上游拉取参考素材是否加速”开关签发），时长仍以平台探测结果为准。
 		if urlField != "" && urlObject != nil {
 			if ref, isPlatformAsset := parsePlatformReferenceMaterialURL(rawURL, ownHosts, customAccess); isPlatformAsset {
 				duration, probed, err := h.platformReferenceMaterialDuration(c.Request.Context(), apiKey, ref, videoLimit)
 				if err != nil {
 					return nil, false, err
+				}
+				if directURL, rewritten, rewriteErr := h.rewritePlatformOSSReferenceURL(c.Request.Context(), ref); rewriteErr != nil {
+					return nil, false, rewriteErr
+				} else if rewritten {
+					urlObject["url"] = directURL
+					changed = true
 				}
 				if strings.EqualFold(urlField, "video_url") {
 					if !probed {
@@ -373,6 +380,34 @@ func (h *VideoHandler) platformReferenceMaterialDuration(ctx context.Context, ap
 			"invalid_reference_material", "Reference video exceeds the size limit")
 	}
 	return record.DurationSeconds, record.DurationSeconds > 0, nil
+}
+
+// rewritePlatformOSSReferenceURL 在参考素材存储在阿里云 OSS 时，签发带有效期的直连
+// 预签名 URL 供上游模型拉取（按“上游拉取参考素材是否加速”开关选择加速或标准域名），
+// 避免上游回源经过网关带宽，也规避部分上游不跟随 307 跳转的问题。
+func (h *VideoHandler) rewritePlatformOSSReferenceURL(ctx context.Context, ref platformReferenceMaterialRef) (string, bool, error) {
+	if h == nil || h.agentHandler == nil || h.agentHandler.fileStorage == nil || h.agentHandler.db == nil {
+		return "", false, nil
+	}
+	var backend, storageKey, mimeType string
+	var row *sql.Row
+	if ref.byID != uuid.Nil {
+		row = h.agentHandler.db.QueryRowContext(ctx, `SELECT storage_backend,storage_key,mime_type FROM temporary_assets WHERE id=$1 AND deleted_at IS NULL`, ref.byID)
+	} else {
+		row = h.agentHandler.db.QueryRowContext(ctx, `SELECT storage_backend,storage_key,mime_type FROM temporary_assets WHERE public_token_hash=$1 AND deleted_at IS NULL`, hashToken(ref.byToken))
+	}
+	if err := row.Scan(&backend, &storageKey, &mimeType); err != nil {
+		return "", false, nil
+	}
+	if backend != "oss" {
+		return "", false, nil
+	}
+	signedURL, err := h.agentHandler.fileStorage.PresignOSSObjectURL(ctx, storageKey, service.TemporaryAssetPurposeReference, mimeType)
+	if err != nil {
+		return "", false, videoReferenceMaterialFailure(http.StatusServiceUnavailable,
+			"reference_material_lookup_failed", "Aliyun OSS reference material storage is unavailable")
+	}
+	return signedURL, true, nil
 }
 
 // storeVideoReferenceMaterial 把内联参考素材落到平台素材库，返回它的公网 URL

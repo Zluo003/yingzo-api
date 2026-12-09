@@ -13,6 +13,7 @@ type AdminHandlers struct {
 	Account                *admin.AccountHandler
 	Announcement           *admin.AnnouncementHandler
 	DataManagement         *admin.DataManagementHandler
+	AliyunOSS              *admin.AliyunOSSHandler
 	FileStorage            *admin.FileStorageHandler
 	DesktopUpdate          *admin.DesktopUpdateHandler
 	Backup                 *admin.BackupHandler

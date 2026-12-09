@@ -143,6 +143,17 @@
             </div>
             <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
               <div class="text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.assetStorage.usage.ossFiles') }}
+              </div>
+              <div
+                class="mt-1 text-lg font-semibold text-gray-900 dark:text-white"
+                data-testid="asset-storage-usage-oss-files"
+              >
+                {{ formatCount(usage.oss_files ?? 0) }}
+              </div>
+            </div>
+            <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+              <div class="text-xs text-gray-500 dark:text-gray-400">
                 {{ t('admin.assetStorage.usage.expiringWithin1Hour') }}
               </div>
               <div
@@ -166,6 +177,9 @@
     </div>
 
     <template v-else>
+      <!-- 统一的阿里云 OSS 配置中心（参考素材、生成产物缓存与桌面软件升级共用） -->
+      <AliyunOSSConfigCard @updated="onAliyunOSSUpdated" />
+
       <!-- Shared storage backend + reference material settings -->
       <div class="card p-6">
         <div class="mb-4">
@@ -201,12 +215,23 @@
               />
               <span>{{ t('admin.assetStorage.backend.s3') }}</span>
             </label>
+            <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <input
+                v-model="form.backend"
+                type="radio"
+                value="oss"
+                data-testid="asset-storage-backend-oss"
+              />
+              <span>{{ t('admin.assetStorage.backend.oss') }}</span>
+            </label>
           </div>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
             {{
-              form.backend === 's3'
-                ? t('admin.assetStorage.backend.s3Hint')
-                : t('admin.assetStorage.backend.localHint')
+              form.backend === 'oss'
+                ? t('admin.assetStorage.backend.ossHint')
+                : form.backend === 's3'
+                  ? t('admin.assetStorage.backend.s3Hint')
+                  : t('admin.assetStorage.backend.localHint')
             }}
           </p>
 
@@ -248,6 +273,51 @@
                 })
               }}
             </p>
+          </div>
+        </div>
+
+        <!-- Aliyun OSS reference material options -->
+        <div
+          v-if="form.backend === 'oss' && form.oss"
+          class="mt-4 space-y-3 rounded-lg border border-blue-200 bg-blue-50/40 p-4 dark:border-blue-900/60 dark:bg-blue-950/20"
+          data-testid="asset-storage-oss-fields"
+        >
+          <div class="text-xs text-blue-800 dark:text-blue-200">
+            复用上方「阿里云 OSS 统一配置」的私有 Bucket，客户端支持预签名直传 OSS，下方设置的「参考素材保留时长」到期后后台定时任务会自动物理删除 OSS 对象控制存储费用。
+            <span v-if="!aliyunOSSConfigured" class="font-semibold text-amber-700 dark:text-amber-300">
+              （请先保存上方的阿里云 OSS 统一配置）
+            </span>
+          </div>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div>
+              <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                参考素材 OSS 对象前缀
+              </label>
+              <input
+                v-model="form.oss.prefix"
+                class="input w-full"
+                placeholder="references/"
+                data-testid="asset-storage-oss-prefix"
+              />
+            </div>
+          </div>
+          <div class="flex flex-col gap-2">
+            <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <input
+                v-model="form.oss.upload_accelerate"
+                type="checkbox"
+                data-testid="asset-storage-oss-upload-accelerate"
+              />
+              <span>用户上传参考素材开启 OSS 传输加速（客户端直传 OSS 加速域名）</span>
+            </label>
+            <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <input
+                v-model="form.oss.upstream_accelerate"
+                type="checkbox"
+                data-testid="asset-storage-oss-upstream-accelerate"
+              />
+              <span>上游模型拉取参考素材开启 OSS 传输加速（发给上游的私有预签名链接走加速域名）</span>
+            </label>
           </div>
         </div>
 
@@ -679,7 +749,9 @@ import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api'
 import { useAppStore } from '@/stores'
 import GeneratedStorageFields from '@/components/admin/GeneratedStorageFields.vue'
+import AliyunOSSConfigCard from '@/components/admin/AliyunOSSConfigCard.vue'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
+import type { AliyunOSSSettingsView } from '@/api/admin/aliyunOSS'
 import { useStepUp, isStepUpCancelled, isStepUpBlocked, stepUpBlockReason } from '@/composables/useStepUp'
 import { formatBytes, formatNumberLocaleString } from '@/utils/format'
 import type {
@@ -711,6 +783,7 @@ const EMPTY_USAGE: FileStorageUsage = {
   active_bytes: 0,
   local_files: 0,
   s3_files: 0,
+  oss_files: 0,
   expiring_within_1_hour: 0,
   reference_files: 0,
   reference_bytes: 0,
@@ -720,7 +793,15 @@ const EMPTY_USAGE: FileStorageUsage = {
 
 function emptyConfig(): FileStorageConfig {
   return {
-    generated: { async_images_enabled: false, async_music_enabled: false, backend: 'local', local_dir: '', presign_expiry_hours: 24, s3: { endpoint: '', region: 'auto', bucket: '', prefix: 'generated/', access_key_id: '', secret_access_key: '', custom_domain: '', force_path_style: false } },
+    generated: {
+      async_images_enabled: false,
+      async_music_enabled: false,
+      backend: 'local',
+      local_dir: '',
+      presign_expiry_hours: 24,
+      s3: { endpoint: '', region: 'auto', bucket: '', prefix: 'generated/', access_key_id: '', secret_access_key: '', custom_domain: '', force_path_style: false },
+      oss: { prefix: 'generated/', ingest_accelerate: false, delivery_accelerate: false },
+    },
     schema_version: 1,
     backend: 'local',
     // 空值 = 使用默认目录（<data_dir>/agent-assets），与后端的默认行为一致
@@ -747,6 +828,11 @@ function emptyConfig(): FileStorageConfig {
       custom_domain: '',
       force_path_style: false,
     },
+    oss: {
+      prefix: 'references/',
+      upload_accelerate: false,
+      upstream_accelerate: false,
+    },
   }
 }
 
@@ -755,6 +841,11 @@ const settings = ref<FileStorageSettings | null>(null)
 const loading = ref(false)
 const saving = ref(false)
 const testing = ref(false)
+const aliyunOSSConfigured = ref(false)
+
+function onAliyunOSSUpdated(view: AliyunOSSSettingsView) {
+  aliyunOSSConfigured.value = view.configured
+}
 
 // 字节量与展示单位分开保存：表单里始终是"数值 + 单位"，提交时才换算为字节。
 const maxTotalBytesUnit = ref<ByteUnit>('GiB')
@@ -920,11 +1011,17 @@ const resultWaterlineHint = computed(() =>
 
 function applySettings(data: FileStorageSettings): void {
   const base = emptyConfig()
+  const rawGen = structuredClone(data.generated ?? data.generated_defaults ?? base.generated!)
+  rawGen.oss = {
+    prefix: rawGen.oss?.prefix || 'generated/',
+    ingest_accelerate: Boolean(rawGen.oss?.ingest_accelerate),
+    delivery_accelerate: Boolean(rawGen.oss?.delivery_accelerate),
+  }
   form.value = {
     ...base,
     ...data,
     schema_version: data.schema_version || base.schema_version,
-    generated: structuredClone(data.generated ?? data.generated_defaults ?? base.generated),
+    generated: rawGen,
     // 更早版本的配置里没有 local_dir：缺失时按空值（默认目录）处理，而不是 undefined
     local_dir: typeof data.local_dir === 'string' ? data.local_dir : '',
     capacity_reserve_percent: normalizeReservePercent(data.capacity_reserve_percent),
@@ -932,6 +1029,11 @@ function applySettings(data: FileStorageSettings): void {
     result_daily_max_count: normalizeResultDailyCount(data.result_daily_max_count),
     result_daily_max_bytes: normalizeResultDailyBytes(data.result_daily_max_bytes),
     s3: { ...base.s3, ...data.s3, secret_access_key: '', custom_domain: typeof data.s3?.custom_domain === 'string' ? data.s3.custom_domain : '' },
+    oss: {
+      prefix: data.oss?.prefix || 'references/',
+      upload_accelerate: Boolean(data.oss?.upload_accelerate),
+      upstream_accelerate: Boolean(data.oss?.upstream_accelerate),
+    },
   }
   maxTotalBytesUnit.value = preferredByteUnit(form.value.max_total_bytes)
   dailyMaxBytesUnit.value = preferredByteUnit(form.value.daily_max_bytes)
@@ -1087,7 +1189,13 @@ function buildConfig(): FileStorageConfig | null {
     return null
   }
 
-  const backend: FileStorageBackend = form.value.backend === 's3' ? 's3' : 'local'
+  const backend: FileStorageBackend =
+    form.value.backend === 'oss' ? 'oss' : form.value.backend === 's3' ? 's3' : 'local'
+  const oss = {
+    prefix: (form.value.oss?.prefix ?? '').trim() || 'references/',
+    upload_accelerate: Boolean(form.value.oss?.upload_accelerate),
+    upstream_accelerate: Boolean(form.value.oss?.upstream_accelerate),
+  }
   const s3 = {
     endpoint: form.value.s3.endpoint.trim(),
     region: form.value.s3.region.trim() || 'auto',
@@ -1121,7 +1229,17 @@ function buildConfig(): FileStorageConfig | null {
 
   return {
     schema_version: form.value.schema_version || 1,
-    generated: form.value.generated ? { ...form.value.generated, s3: { ...form.value.generated.s3 } } : undefined,
+    generated: form.value.generated
+      ? {
+          ...form.value.generated,
+          s3: { ...form.value.generated.s3 },
+          oss: {
+            prefix: (form.value.generated.oss?.prefix ?? '').trim() || 'generated/',
+            ingest_accelerate: Boolean(form.value.generated.oss?.ingest_accelerate),
+            delivery_accelerate: Boolean(form.value.generated.oss?.delivery_accelerate),
+          },
+        }
+      : undefined,
     backend,
     // 始终提交：空字符串表示使用默认目录，而不是"保持原值"
     local_dir: localDir,
@@ -1137,6 +1255,7 @@ function buildConfig(): FileStorageConfig | null {
     result_daily_max_bytes: resultDailyMaxBytes,
     capacity_reserve_percent: capacityReservePercent,
     s3,
+    oss,
   }
 }
 

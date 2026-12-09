@@ -13,16 +13,24 @@ import (
 	"time"
 )
 
+// GeneratedOSSConfig 控制上游生成产物使用全局统一阿里云 OSS 时的目录前缀与双向加速开关。
+type GeneratedOSSConfig struct {
+	Prefix             string `json:"prefix"`
+	IngestAccelerate   bool   `json:"ingest_accelerate"`
+	DeliveryAccelerate bool   `json:"delivery_accelerate"`
+}
+
 // A nil Generated configuration preserves the two legacy storage locations until
 // the administrator explicitly saves the new generated-output settings.
 type GeneratedStorageConfig struct {
-	AsyncMusicEnabled         bool           `json:"async_music_enabled"`
-	AsyncImagesEnabled        bool           `json:"async_images_enabled"`
-	Backend                   string         `json:"backend"`
-	LocalDir                  string         `json:"local_dir"`
-	S3                        BackupS3Config `json:"s3"`
-	PresignExpiryHours        int            `json:"presign_expiry_hours"`
-	SecretAccessKeyConfigured bool           `json:"secret_access_key_configured,omitempty"`
+	AsyncMusicEnabled         bool               `json:"async_music_enabled"`
+	AsyncImagesEnabled        bool               `json:"async_images_enabled"`
+	Backend                   string             `json:"backend"`
+	LocalDir                  string             `json:"local_dir"`
+	S3                        BackupS3Config     `json:"s3"`
+	OSS                       GeneratedOSSConfig `json:"oss"`
+	PresignExpiryHours        int                `json:"presign_expiry_hours"`
+	SecretAccessKeyConfigured bool               `json:"secret_access_key_configured,omitempty"`
 }
 
 const generatedStorageKeyPrefix = "generated-version/"
@@ -42,6 +50,11 @@ func normalizeGeneratedStorage(c *GeneratedStorageConfig) (*GeneratedStorageConf
 		return nil, fmt.Errorf("generated storage: %w", err)
 	}
 	out.Backend, out.LocalDir, out.S3 = n.Backend, n.LocalDir, n.S3
+	ossPrefix, err := normalizeAliyunOSSPrefix(out.OSS.Prefix, "generated/", true)
+	if err != nil {
+		return nil, fmt.Errorf("generated storage: %w", err)
+	}
+	out.OSS.Prefix = ossPrefix
 	if out.PresignExpiryHours == 0 {
 		out.PresignExpiryHours = 24
 	}
@@ -75,7 +88,14 @@ func (s *FileStorageService) prepareGenerated(ctx context.Context, input, curren
 	if err := s.verifyLocalDir(test); err != nil {
 		return nil, err
 	}
-	if err := s.testConfig(ctx, test); err != nil {
+	if n.Backend == "oss" {
+		if s.aliyunOSS == nil {
+			return nil, errors.New("阿里云 OSS 服务未初始化")
+		}
+		if _, err := s.aliyunOSS.TestActiveConnection(ctx, n.OSS.IngestAccelerate || n.OSS.DeliveryAccelerate); err != nil {
+			return nil, err
+		}
+	} else if err := s.testConfig(ctx, test); err != nil {
 		return nil, err
 	}
 	if persist {
@@ -167,6 +187,21 @@ func (s *FileStorageService) storeGeneratedFile(ctx context.Context, c *Generate
 	if c == nil || c.Backend == "local" {
 		return "local", localPath, nil
 	}
+	if c.Backend == "oss" {
+		store, _, err := s.AliyunOSSStore(ctx)
+		if err != nil {
+			return "", "", err
+		}
+		prefix, err := normalizeAliyunOSSPrefix(c.OSS.Prefix, "generated/", true)
+		if err != nil {
+			return "", "", err
+		}
+		key := prefix + id + "/object"
+		if _, err := store.UploadFile(ctx, key, localPath, mime, c.OSS.IngestAccelerate); err != nil {
+			return "", "", err
+		}
+		return "oss", key, nil
+	}
 	version, err := s.generatedVersion(ctx, c)
 	if err != nil {
 		return "", "", err
@@ -180,6 +215,36 @@ func (s *FileStorageService) storeGeneratedFile(ctx context.Context, c *Generate
 		return "", "", err
 	}
 	return "s3", generatedStorageKeyPrefix + version + "/" + key, nil
+}
+
+// PresignOSSObjectURL 按用途与当前配置中的传输加速开关，为阿里云 OSS 对象签发临时下载链接。
+func (s *FileStorageService) PresignOSSObjectURL(ctx context.Context, key, purpose, contentType string) (string, error) {
+	store, ossCfg, err := s.AliyunOSSStore(ctx)
+	if err != nil {
+		return "", err
+	}
+	cfg, _, err := s.loadEffectiveConfig(ctx)
+	if err != nil {
+		return "", err
+	}
+	accelerate := cfg.OSS.UpstreamAccelerate
+	expiry := ossCfg.PresignExpiry()
+	if purpose == TemporaryAssetPurposeReference {
+		// 视频排队生成期间上游可能延迟拉取，确保参考素材预签名至少 2 小时有效。
+		if expiry < 2*time.Hour {
+			expiry = 2 * time.Hour
+		}
+	} else {
+		accelerate = cfg.Generated != nil && cfg.Generated.OSS.DeliveryAccelerate
+		if cfg.Generated != nil && cfg.Generated.PresignExpiryHours > 0 {
+			expiry = time.Duration(cfg.Generated.PresignExpiryHours) * time.Hour
+		}
+	}
+	return store.PresignGet(ctx, key, AliyunOSSPresignOptions{
+		Accelerate:  accelerate,
+		Expiry:      expiry,
+		ContentType: contentType,
+	})
 }
 
 // GeneratedObjectURL resolves against the version used for the write. A new
@@ -311,7 +376,12 @@ func (s *FileStorageService) GeneratedDefaults(ctx context.Context) (*GeneratedS
 		c := *cfg.Generated
 		return &c, nil
 	}
-	c := &GeneratedStorageConfig{Backend: "local", PresignExpiryHours: 24, S3: BackupS3Config{Region: "auto", Prefix: "generated/"}}
+	c := &GeneratedStorageConfig{
+		Backend:            "local",
+		PresignExpiryHours: 24,
+		S3:                 BackupS3Config{Region: "auto", Prefix: "generated/"},
+		OSS:                GeneratedOSSConfig{Prefix: "generated/"},
+	}
 	if s.legacyImages != nil {
 		old, err := s.legacyImages.effectiveConfig(ctx)
 		if err != nil {

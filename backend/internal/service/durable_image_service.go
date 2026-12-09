@@ -657,6 +657,9 @@ func (s *DurableImageService) assetURL(ctx context.Context, id string, owner Ima
 			return direct, err
 		}
 	}
+	if backend == "oss" {
+		return s.files.PresignOSSObjectURL(ctx, key, TemporaryAssetPurposeGenerated, mime)
+	}
 	extension := ".png"
 	switch mime {
 	case "image/jpeg":

@@ -16,7 +16,7 @@ const videoResultDeliveryMetadataKey = "_yingzo_result_delivery"
 func videoResultDelivery(account *Account) string {
 	if account != nil {
 		switch mode := stringFromMap(account.Extra, VideoResultDeliveryExtraKey); mode {
-		case "direct", "local", "s3":
+		case "direct", "local", "s3", "oss":
 			return mode
 		}
 	}
@@ -30,8 +30,8 @@ func normalizeVideoResultDelivery(extra map[string]any) error {
 	}
 	value, ok := raw.(string)
 	value = strings.ToLower(strings.TrimSpace(value))
-	if !ok || (value != "default" && value != "direct" && value != "local" && value != "s3") {
-		return infraerrors.BadRequest("invalid_video_result_delivery", "video_result_delivery must be default, direct, local or s3")
+	if !ok || (value != "default" && value != "direct" && value != "local" && value != "s3" && value != "oss") {
+		return infraerrors.BadRequest("invalid_video_result_delivery", "video_result_delivery must be default, direct, local, s3 or oss")
 	}
 	extra[VideoResultDeliveryExtraKey] = value
 	return nil
@@ -105,7 +105,7 @@ func (p *TemporaryAssetPublisher) PublishGeneratedVideoToBackend(ctx context.Con
 	if p == nil || p.fileStorage == nil {
 		return "", errors.New("video storage is unavailable")
 	}
-	if backend != "local" && backend != "s3" {
+	if backend != "local" && backend != "s3" && backend != "oss" {
 		return "", errors.New("invalid video storage backend")
 	}
 	cfg, err := p.fileStorage.GeneratedDefaults(ctx)

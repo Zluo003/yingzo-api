@@ -12,9 +12,39 @@
       <section class="card p-5">
         <h3 class="text-base font-semibold text-gray-900 dark:text-white">存储配置</h3>
         <div class="mt-4 grid gap-4 md:grid-cols-2">
-          <label class="field"><span>存储后端</span><select v-model="storage.backend"><option value="local">本地目录</option><option value="r2">Cloudflare R2</option></select></label>
+          <label class="field"><span>存储后端</span><select v-model="storage.backend"><option value="local">本地目录</option><option value="r2">Cloudflare R2</option><option value="oss">阿里云 OSS（原生）</option></select></label>
           <label class="field"><span>升级服务公网域名（8081）</span><input v-model="storage.public_base_url" placeholder="https://updata.yingzo.art" /><small>用于访问升级 API；Nginx 应将此域名转发到 8081。</small></label>
           <label v-if="storage.backend === 'local'" class="field md:col-span-2"><span>本地目录（可选）</span><input v-model="storage.local_dir" placeholder="数据目录下 desktop-updates" /><small>当前生效：{{ storage.effective_local_dir }}</small></label>
+          <template v-else-if="storage.backend === 'oss'">
+            <div class="md:col-span-2 space-y-3 rounded-lg border border-blue-200 bg-blue-50/40 p-4 dark:border-blue-900/60 dark:bg-blue-950/20">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-blue-800 dark:text-blue-200">
+                <span>
+                  复用全局「阿里云 OSS 统一配置」的私有 Bucket
+                  <strong v-if="storage.oss_configured" class="ml-1 text-emerald-700 dark:text-emerald-300">（已配置）</strong>
+                  <strong v-else class="ml-1 text-amber-700 dark:text-amber-300">（尚未配置，请先展开填写并保存）</strong>
+                </span>
+                <button type="button" class="btn btn-secondary btn-sm" @click="showOSSConfig = !showOSSConfig">
+                  {{ showOSSConfig ? '收起统一 OSS 配置' : '编辑/测试统一 OSS 配置' }}
+                </button>
+              </div>
+              <label class="field">
+                <span>安装包 OSS 目录前缀</span>
+                <input v-model="storage.oss!.prefix" placeholder="desktop-updates" />
+                <small>与参考素材、生成产物共用同一个 Bucket，通过前缀隔离对象路径。</small>
+              </label>
+              <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <input v-model="storage.oss!.upload_accelerate" type="checkbox" />
+                <span>安装包上传至阿里云 OSS 开启传输加速（服务器分片上传走加速域名）</span>
+              </label>
+              <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <input v-model="storage.oss!.download_accelerate" type="checkbox" />
+                <span>用户下载首次安装包与在线升级开启传输加速（切换后对所有已发布版本立即生效）</span>
+              </label>
+            </div>
+            <div v-if="showOSSConfig" class="md:col-span-2">
+              <AliyunOSSConfigCard @updated="onOSSConfigUpdated" />
+            </div>
+          </template>
           <template v-else>
             <label class="field"><span>Endpoint</span><input v-model="storage.r2.endpoint" /><small>填写账户级 S3 API 地址，例如 https://&lt;account_id&gt;.r2.cloudflarestorage.com，不要附加 Bucket 路径。</small></label>
             <label class="field"><span>Bucket</span><input v-model="storage.r2.bucket" /></label>
@@ -26,7 +56,7 @@
             <label class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300"><input v-model="storage.r2.force_path_style" type="checkbox" /> 使用 path-style</label>
           </template>
         </div>
-        <div class="mt-4 flex items-center gap-3"><button class="btn btn-primary" :disabled="saving || testing" @click="saveStorage">{{ saving ? '保存中…' : '保存存储配置' }}</button><button v-if="storage.backend === 'r2'" class="btn btn-secondary" :disabled="saving || testing" @click="testStorageConnection">{{ testing ? '测试中…' : '测试连接' }}</button><span v-if="storage.secret_access_key_configured" class="text-xs text-gray-500">R2 密钥已配置</span></div>
+        <div class="mt-4 flex items-center gap-3"><button class="btn btn-primary" :disabled="saving || testing" @click="saveStorage">{{ saving ? '保存中…' : '保存存储配置' }}</button><button v-if="storage.backend === 'r2' || storage.backend === 'oss'" class="btn btn-secondary" :disabled="saving || testing" @click="testStorageConnection">{{ testing ? '测试中…' : '测试连接' }}</button><span v-if="storage.backend === 'r2' && storage.secret_access_key_configured" class="text-xs text-gray-500">R2 密钥已配置</span></div>
       </section>
 
       <section class="card p-5">
@@ -52,6 +82,8 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import AliyunOSSConfigCard from '@/components/admin/AliyunOSSConfigCard.vue'
+import type { AliyunOSSSettingsView } from '@/api/admin/aliyunOSS'
 import desktopUpdatesAPI, { type DesktopRelease, type DesktopUpdateStorage } from '@/api/admin/desktopUpdates'
 import { useAppStore } from '@/stores'
 
@@ -60,17 +92,42 @@ const loading = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const uploading = ref(false)
+const showOSSConfig = ref(false)
 const uploadProgress = ref(0)
 const uploadStatus = ref('')
 const releases = ref<DesktopRelease[]>([])
 const fileInput = ref<HTMLInputElement | null>(null)
 const installerInput = ref<HTMLInputElement | null>(null)
-const storage = reactive<DesktopUpdateStorage>({ backend: 'local', local_dir: '', effective_local_dir: '', public_base_url: 'https://updata.yingzo.art', secret_access_key_configured: false, r2: { endpoint: '', region: 'auto', bucket: '', access_key_id: '', prefix: 'desktop-updates', custom_domain: '', force_path_style: false } })
+const storage = reactive<DesktopUpdateStorage>({
+  backend: 'local',
+  local_dir: '',
+  effective_local_dir: '',
+  public_base_url: 'https://updata.yingzo.art',
+  secret_access_key_configured: false,
+  oss_configured: false,
+  r2: { endpoint: '', region: 'auto', bucket: '', access_key_id: '', prefix: 'desktop-updates', custom_domain: '', force_path_style: false },
+  oss: { prefix: 'desktop-updates', upload_accelerate: false, download_accelerate: false },
+})
 const form = reactive({ version: '', platform: 'win32' as 'win32' | 'darwin', release_notes: '', package: null as File | null, installerPackage: null as File | null })
 
-async function load() { loading.value = true; try { Object.assign(storage, await desktopUpdatesAPI.getStorage()); releases.value = await desktopUpdatesAPI.list() } catch (error) { appStore.showError(errorMessage(error, '加载升级配置失败')) } finally { loading.value = false } }
-async function saveStorage() { saving.value = true; try { Object.assign(storage, await desktopUpdatesAPI.updateStorage(storage)); appStore.showSuccess('存储配置已保存') } catch (error) { appStore.showError(errorMessage(error, '保存存储配置失败')) } finally { saving.value = false } }
-async function testStorageConnection() { testing.value = true; try { const result = await desktopUpdatesAPI.testStorage(storage); if (result.ok) appStore.showSuccess('R2 连接成功'); else appStore.showError(result.message || 'R2 连接失败') } catch (error) { appStore.showError(errorMessage(error, '测试 R2 连接失败')) } finally { testing.value = false } }
+function applyStorageData(data: DesktopUpdateStorage) {
+  Object.assign(storage, data, {
+    oss: {
+      prefix: data.oss?.prefix || 'desktop-updates',
+      upload_accelerate: Boolean(data.oss?.upload_accelerate),
+      download_accelerate: Boolean(data.oss?.download_accelerate),
+    },
+  })
+}
+function onOSSConfigUpdated(view: AliyunOSSSettingsView) { storage.oss_configured = view.configured }
+function backendUploadHint() {
+  if (storage.backend === 'oss') return '正在后台分片上传到阿里云 OSS…'
+  if (storage.backend === 'r2') return '正在后台上传到 R2…'
+  return '正在后台保存到本地目录…'
+}
+async function load() { loading.value = true; try { applyStorageData(await desktopUpdatesAPI.getStorage()); releases.value = await desktopUpdatesAPI.list() } catch (error) { appStore.showError(errorMessage(error, '加载升级配置失败')) } finally { loading.value = false } }
+async function saveStorage() { saving.value = true; try { applyStorageData(await desktopUpdatesAPI.updateStorage(storage)); appStore.showSuccess('存储配置已保存') } catch (error) { appStore.showError(errorMessage(error, '保存存储配置失败')) } finally { saving.value = false } }
+async function testStorageConnection() { testing.value = true; try { const result = await desktopUpdatesAPI.testStorage(storage); const label = storage.backend === 'oss' ? '阿里云 OSS' : 'R2'; if (result.ok) appStore.showSuccess(`${label} 连接成功`); else appStore.showError(result.message || `${label} 连接失败`) } catch (error) { appStore.showError(errorMessage(error, '测试连接失败')) } finally { testing.value = false } }
 function onFile(event: Event) { form.package = (event.target as HTMLInputElement).files?.[0] || null }
 function onInstallerFile(event: Event) { form.installerPackage = (event.target as HTMLInputElement).files?.[0] || null }
 const uploadChunkSize = 256 * 1024
@@ -113,7 +170,7 @@ async function waitForUpload(id: string) {
     const job = await desktopUpdatesAPI.getUpload(id)
     if (job.status === 'completed') return
     if (job.status === 'failed') throw new Error(job.error || '服务器后台处理失败')
-    uploadStatus.value = '服务器已收到文件，正在后台上传到 R2…'
+    uploadStatus.value = `服务器已收到文件，${backendUploadHint()}`
     await wait(2000)
   }
   throw new Error('服务器后台处理超时，请刷新页面查看状态')
@@ -140,7 +197,7 @@ async function uploadRelease() {
     await uploadArtifact(job.id, 'package', packageFile, job.package_received, totalSize, 0)
     if (installerFile) await uploadArtifact(job.id, 'installer', installerFile, job.installer_received, totalSize, packageFile.size)
     uploadProgress.value = 100
-    uploadStatus.value = '文件已接收，正在后台上传到 R2…'
+    uploadStatus.value = `文件已接收，${backendUploadHint()}`
     await desktopUpdatesAPI.completeUpload(job.id)
     await waitForUpload(job.id)
     appStore.showSuccess('版本上传成功')

@@ -80,6 +80,9 @@ func RegisterAdminRoutes(
 
 		// 公共文件服务
 		registerFileStorageRoutes(admin, h, stepUpAuth)
+		if h.Admin.AliyunOSS != nil {
+			registerAliyunOSSRoutes(admin, h, stepUpAuth)
+		}
 
 		// 桌面端软件升级
 		if h.Admin.DesktopUpdate != nil {
@@ -199,6 +202,15 @@ func registerFileStorageRoutes(admin *gin.RouterGroup, h *handler.Handlers, step
 		files.GET("/settings", h.Admin.FileStorage.GetSettings)
 		files.PUT("/settings", gin.HandlerFunc(stepUpAuth), h.Admin.FileStorage.UpdateSettings)
 		files.POST("/test", h.Admin.FileStorage.TestSettings)
+	}
+}
+
+func registerAliyunOSSRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAuth middleware.StepUpAuthMiddleware) {
+	ossGroup := admin.Group("/aliyun-oss")
+	{
+		ossGroup.GET("/settings", h.Admin.AliyunOSS.GetSettings)
+		ossGroup.PUT("/settings", gin.HandlerFunc(stepUpAuth), h.Admin.AliyunOSS.UpdateSettings)
+		ossGroup.POST("/test", h.Admin.AliyunOSS.TestSettings)
 	}
 }
 

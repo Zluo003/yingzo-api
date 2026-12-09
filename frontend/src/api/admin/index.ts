@@ -26,6 +26,7 @@ import dataManagementAPI from './dataManagement'
 import apiKeysAPI from './apiKeys'
 import scheduledTestsAPI from './scheduledTests'
 import backupAPI from './backup'
+import aliyunOSSAPI from './aliyunOSS'
 import fileStorageAPI from './fileStorage'
 import tlsFingerprintProfileAPI from './tlsFingerprintProfile'
 import channelsAPI from './channels'
@@ -68,6 +69,7 @@ export const adminAPI = {
   apiKeys: apiKeysAPI,
   scheduledTests: scheduledTestsAPI,
   backup: backupAPI,
+  aliyunOSS: aliyunOSSAPI,
   fileStorage: fileStorageAPI,
   tlsFingerprintProfiles: tlsFingerprintProfileAPI,
   channels: channelsAPI,
@@ -108,6 +110,7 @@ export {
   apiKeysAPI,
   scheduledTestsAPI,
   backupAPI,
+  aliyunOSSAPI,
   fileStorageAPI,
   tlsFingerprintProfileAPI,
   channelsAPI,

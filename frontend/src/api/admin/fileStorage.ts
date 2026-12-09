@@ -1,7 +1,19 @@
 import { apiClient } from '../client'
 import type { TestS3Response } from './backup'
 
-export type FileStorageBackend = 'local' | 's3'
+export type FileStorageBackend = 'local' | 's3' | 'oss'
+
+export interface FileStorageOSSConfig {
+  prefix: string
+  upload_accelerate: boolean
+  upstream_accelerate: boolean
+}
+
+export interface GeneratedOSSConfig {
+  prefix: string
+  ingest_accelerate: boolean
+  delivery_accelerate: boolean
+}
 
 export interface FileStorageS3Config {
   endpoint: string
@@ -32,6 +44,7 @@ export interface GeneratedStorageConfig {
   backend: FileStorageBackend
   local_dir: string
   s3: FileStorageS3Config
+  oss?: GeneratedOSSConfig
   presign_expiry_hours: number
   secret_access_key_configured?: boolean
 }
@@ -110,6 +123,7 @@ export interface FileStorageConfig {
    */
   capacity_reserve_percent: number
   s3: FileStorageS3Config
+  oss?: FileStorageOSSConfig
 }
 
 export interface FileStorageUsage {
@@ -117,6 +131,7 @@ export interface FileStorageUsage {
   active_bytes: number
   local_files: number
   s3_files: number
+  oss_files?: number
   expiring_within_1_hour: number
   /** 参考素材（下游上传）当前有效文件数与占用字节数。 */
   reference_files: number
