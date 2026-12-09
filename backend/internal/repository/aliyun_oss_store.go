@@ -222,9 +222,8 @@ func (s *AliyunOSSStore) PresignGet(ctx context.Context, key string, opts servic
 		Bucket: oss.Ptr(s.bucket),
 		Key:    oss.Ptr(key),
 	}
-	if strings.TrimSpace(opts.ContentType) != "" {
-		req.ResponseContentType = oss.Ptr(opts.ContentType)
-	}
+	// 阿里云 OSS 默认域名（含传输加速域名）禁止通过 response-content-type 覆写响应头（错误码 0017-00000902）。
+	// 所有对象在上传阶段（PutObject / UploadFile / PresignPut）均已写入准确的 Content-Type 元数据，此处不再传 ResponseContentType。
 	if strings.TrimSpace(opts.ContentDisposition) != "" {
 		req.ResponseContentDisposition = oss.Ptr(opts.ContentDisposition)
 	}
@@ -233,6 +232,15 @@ func (s *AliyunOSSStore) PresignGet(ctx context.Context, key string, opts servic
 		return "", fmt.Errorf("OSS PresignGet: %w", err)
 	}
 	return res.URL, nil
+}
+
+func hasHeaderFold(headers map[string]string, target string) bool {
+	for k := range headers {
+		if strings.EqualFold(k, target) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *AliyunOSSStore) PresignPut(ctx context.Context, key string, opts service.AliyunOSSPutPresignOptions) (*service.AliyunOSSPresignedRequest, error) {
@@ -264,15 +272,11 @@ func (s *AliyunOSSStore) PresignPut(ctx context.Context, key string, opts servic
 		}
 		headers[k] = v
 	}
-	if strings.TrimSpace(opts.ContentType) != "" {
-		if _, exists := headers["Content-Type"]; !exists {
-			headers["Content-Type"] = opts.ContentType
-		}
+	if strings.TrimSpace(opts.ContentType) != "" && !hasHeaderFold(headers, "Content-Type") {
+		headers["Content-Type"] = opts.ContentType
 	}
-	if opts.ForbidOverwrite {
-		if _, exists := headers["x-oss-forbid-overwrite"]; !exists {
-			headers["x-oss-forbid-overwrite"] = "true"
-		}
+	if opts.ForbidOverwrite && !hasHeaderFold(headers, "x-oss-forbid-overwrite") {
+		headers["x-oss-forbid-overwrite"] = "true"
 	}
 	return &service.AliyunOSSPresignedRequest{
 		Method:    http.MethodPut,
@@ -333,19 +337,52 @@ func (s *AliyunOSSStore) probeEndpoint(ctx context.Context, accelerate bool) ser
 	probeKey := ".yingzo-oss-probe/" + uuid.NewString() + ".txt"
 	payload := []byte("yingzo-oss-connectivity-probe")
 
-	putReq := &oss.PutObjectRequest{
-		Bucket:        oss.Ptr(s.bucket),
-		Key:           oss.Ptr(probeKey),
-		Body:          bytes.NewReader(payload),
-		ContentLength: oss.Ptr(int64(len(payload))),
-		ContentType:   oss.Ptr("text/plain"),
-	}
-	if _, err := client.PutObject(ctx, putReq); err != nil {
+	presignedPut, err := s.PresignPut(ctx, probeKey, service.AliyunOSSPutPresignOptions{
+		Accelerate:      accelerate,
+		Expiry:          5 * time.Minute,
+		ContentType:     "text/plain",
+		ContentLength:   int64(len(payload)),
+		ForbidOverwrite: true,
+	})
+	if err != nil {
 		return service.AliyunOSSTestCheck{
 			OK:        false,
 			Endpoint:  endpoint,
 			LatencyMs: time.Since(started).Milliseconds(),
-			Message:   formatAliyunOSSError(err),
+			Message:   "直传预签名生成失败: " + formatAliyunOSSError(err),
+		}
+	}
+	httpClient := &http.Client{Timeout: 15 * time.Second}
+	putHTTPReq, err := http.NewRequestWithContext(ctx, presignedPut.Method, presignedPut.URL, bytes.NewReader(payload))
+	if err != nil {
+		return service.AliyunOSSTestCheck{
+			OK:        false,
+			Endpoint:  endpoint,
+			LatencyMs: time.Since(started).Milliseconds(),
+			Message:   "构造直传探针请求失败: " + err.Error(),
+		}
+	}
+	putHTTPReq.ContentLength = int64(len(payload))
+	for k, v := range presignedPut.Headers {
+		putHTTPReq.Header.Set(k, v)
+	}
+	putResp, err := httpClient.Do(putHTTPReq)
+	if err != nil {
+		return service.AliyunOSSTestCheck{
+			OK:        false,
+			Endpoint:  endpoint,
+			LatencyMs: time.Since(started).Milliseconds(),
+			Message:   "预签名 PUT 写入失败: " + err.Error(),
+		}
+	}
+	putErrBody, _ := io.ReadAll(io.LimitReader(putResp.Body, 512))
+	_ = putResp.Body.Close()
+	if putResp.StatusCode < 200 || putResp.StatusCode >= 300 {
+		return service.AliyunOSSTestCheck{
+			OK:        false,
+			Endpoint:  endpoint,
+			LatencyMs: time.Since(started).Milliseconds(),
+			Message:   fmt.Sprintf("预签名 PUT 写入返回 HTTP %d: %s", putResp.StatusCode, strings.TrimSpace(string(putErrBody))),
 		}
 	}
 	defer func() {
@@ -377,15 +414,53 @@ func (s *AliyunOSSStore) probeEndpoint(ctx context.Context, accelerate bool) ser
 			Message:   fmt.Sprintf("探针文件大小不匹配（预期 %d，实际 %d）", len(payload), headRes.ContentLength),
 		}
 	}
-	if _, err := client.Presign(ctx, &oss.GetObjectRequest{
-		Bucket: oss.Ptr(s.bucket),
-		Key:    oss.Ptr(probeKey),
-	}, oss.PresignExpires(5*time.Minute)); err != nil {
+	presignedGetURL, err := s.PresignGet(ctx, probeKey, service.AliyunOSSPresignOptions{
+		Accelerate:  accelerate,
+		Expiry:      5 * time.Minute,
+		ContentType: "text/plain",
+	})
+	if err != nil {
 		return service.AliyunOSSTestCheck{
 			OK:        false,
 			Endpoint:  endpoint,
 			LatencyMs: time.Since(started).Milliseconds(),
-			Message:   "预签名生成失败: " + formatAliyunOSSError(err),
+			Message:   "下载预签名生成失败: " + formatAliyunOSSError(err),
+		}
+	}
+	getHTTPReq, err := http.NewRequestWithContext(ctx, http.MethodGet, presignedGetURL, nil)
+	if err != nil {
+		return service.AliyunOSSTestCheck{
+			OK:        false,
+			Endpoint:  endpoint,
+			LatencyMs: time.Since(started).Milliseconds(),
+			Message:   "构造下载探针请求失败: " + err.Error(),
+		}
+	}
+	getResp, err := httpClient.Do(getHTTPReq)
+	if err != nil {
+		return service.AliyunOSSTestCheck{
+			OK:        false,
+			Endpoint:  endpoint,
+			LatencyMs: time.Since(started).Milliseconds(),
+			Message:   "预签名 GET 下载失败: " + err.Error(),
+		}
+	}
+	gotBytes, _ := io.ReadAll(io.LimitReader(getResp.Body, 1024))
+	_ = getResp.Body.Close()
+	if getResp.StatusCode != http.StatusOK {
+		return service.AliyunOSSTestCheck{
+			OK:        false,
+			Endpoint:  endpoint,
+			LatencyMs: time.Since(started).Milliseconds(),
+			Message:   fmt.Sprintf("预签名 GET 下载返回 HTTP %d: %s", getResp.StatusCode, strings.TrimSpace(string(gotBytes))),
+		}
+	}
+	if !bytes.Equal(gotBytes, payload) {
+		return service.AliyunOSSTestCheck{
+			OK:        false,
+			Endpoint:  endpoint,
+			LatencyMs: time.Since(started).Milliseconds(),
+			Message:   "预签名 GET 下载内容与探针不一致",
 		}
 	}
 	if _, err := client.DeleteObject(ctx, &oss.DeleteObjectRequest{
