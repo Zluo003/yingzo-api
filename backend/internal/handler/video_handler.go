@@ -115,7 +115,7 @@ func (h *VideoHandler) Create(c *gin.Context) {
 	idempotencyKey := c.GetHeader("Idempotency-Key")
 	// 已有未过期的成功或处理中幂等记录时，跳过参考素材解析直接交由 CreateTask 重放或判冲突，
 	// 避免任务终态释放 S3 参考素材后，断网恢复重放误报 reference_material_unavailable。
-	if !(h.videoService != nil && h.videoService.HasSettledOrInFlightIdempotency(c.Request.Context(), apiKey, idempotencyKey)) {
+	if h.videoService == nil || !h.videoService.HasSettledOrInFlightIdempotency(c.Request.Context(), apiKey, idempotencyKey) {
 		// 公网素材 URL 保持不变；内联素材转存，并用平台探测出的时长覆盖下游声明。
 		// 必须发生在 CreateTask 之前：参考视频时长直接参与计费估算。
 		if resolved, changed, resolveErr := h.resolveVideoReferenceMaterials(c, apiKey, raw); resolveErr != nil {

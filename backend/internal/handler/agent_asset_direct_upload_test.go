@@ -24,10 +24,10 @@ import (
 )
 
 type stubHandlerOSSStore struct {
-	objects         map[string][]byte
-	presignPutAcc   []bool
-	presignGetAcc   []bool
-	deletedKeys     []string
+	objects       map[string][]byte
+	presignPutAcc []bool
+	presignGetAcc []bool
+	deletedKeys   []string
 }
 
 func newStubHandlerOSSStore() *stubHandlerOSSStore {

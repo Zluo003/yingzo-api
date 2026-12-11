@@ -17,13 +17,13 @@ import (
 )
 
 const (
-	settingKeyAliyunOSSConfig             = "aliyun_oss_config"
-	aliyunOSSConfigSchemaVersion          = 1
-	defaultAliyunOSSAccelerateEndpoint    = "https://oss-accelerate.aliyuncs.com"
-	overseasAliyunOSSAccelerateEndpoint   = "https://oss-accelerate-overseas.aliyuncs.com"
-	defaultAliyunOSSPresignExpiryMinutes  = 60
-	maxAliyunOSSPresignExpiryMinutes      = 1440
-	minAliyunOSSPresignExpiryMinutes      = 5
+	settingKeyAliyunOSSConfig            = "aliyun_oss_config"
+	aliyunOSSConfigSchemaVersion         = 1
+	defaultAliyunOSSAccelerateEndpoint   = "https://oss-accelerate.aliyuncs.com"
+	overseasAliyunOSSAccelerateEndpoint  = "https://oss-accelerate-overseas.aliyuncs.com"
+	defaultAliyunOSSPresignExpiryMinutes = 60
+	maxAliyunOSSPresignExpiryMinutes     = 1440
+	minAliyunOSSPresignExpiryMinutes     = 5
 )
 
 // AliyunOSSConfig 是全局统一的阿里云 OSS 配置，被参考素材、生成产物缓存和

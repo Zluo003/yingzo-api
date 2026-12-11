@@ -24,7 +24,7 @@
       <template v-if="config.backend === 'oss'">
         <label class="space-y-1 text-sm text-gray-600 dark:text-gray-400">
           <span>生成产物 OSS 对象前缀</span>
-          <input v-model="ossConfig.prefix" class="input w-full" placeholder="generated/" data-testid="generated-oss-prefix" />
+          <input v-model="ossPrefix" class="input w-full" placeholder="generated/" data-testid="generated-oss-prefix" />
         </label>
         <label class="space-y-1 text-sm text-gray-600 dark:text-gray-400">
           <span>{{ t('admin.backup.imageStorage.presignExpiryHours') }}</span>
@@ -32,11 +32,11 @@
         </label>
         <div class="space-y-2 md:col-span-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3 dark:border-blue-900/60 dark:bg-blue-950/20">
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-            <input v-model="ossConfig.ingest_accelerate" type="checkbox" data-testid="generated-oss-ingest-accelerate" />
+            <input v-model="ossIngestAccelerate" type="checkbox" data-testid="generated-oss-ingest-accelerate" />
             <span>yingzo-api 从上游捞回产物写入 OSS 开启传输加速</span>
           </label>
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-            <input v-model="ossConfig.delivery_accelerate" type="checkbox" data-testid="generated-oss-delivery-accelerate" />
+            <input v-model="ossDeliveryAccelerate" type="checkbox" data-testid="generated-oss-delivery-accelerate" />
             <span>yingzo-api 将存储的上游产物发给下游开启传输加速（私有预签名直连 OSS 下载）</span>
           </label>
           <p class="text-xs text-blue-800 dark:text-blue-200">
@@ -62,17 +62,43 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { GeneratedOSSConfig, GeneratedStorageConfig } from '@/api/admin/fileStorage'
 defineProps<{ migrationPending?: boolean }>()
 const config = defineModel<GeneratedStorageConfig>('config', { required: true })
 const { t } = useI18n()
-const ossConfig = computed<GeneratedOSSConfig>(() => {
-  if (!config.value.oss) {
-    config.value.oss = { prefix: 'generated/', ingest_accelerate: false, delivery_accelerate: false }
-  }
-  return config.value.oss
+const defaultOSSConfig = (): GeneratedOSSConfig => ({
+  prefix: 'generated/',
+  ingest_accelerate: false,
+  delivery_accelerate: false,
+})
+watch(
+  () => config.value,
+  (current) => {
+    if (!current.oss) {
+      current.oss = defaultOSSConfig()
+    }
+  },
+  { immediate: true },
+)
+const ossPrefix = computed({
+  get: () => config.value.oss?.prefix ?? 'generated/',
+  set: (value: string) => {
+    config.value.oss = { ...(config.value.oss ?? defaultOSSConfig()), prefix: value }
+  },
+})
+const ossIngestAccelerate = computed({
+  get: () => Boolean(config.value.oss?.ingest_accelerate),
+  set: (value: boolean) => {
+    config.value.oss = { ...(config.value.oss ?? defaultOSSConfig()), ingest_accelerate: value }
+  },
+})
+const ossDeliveryAccelerate = computed({
+  get: () => Boolean(config.value.oss?.delivery_accelerate),
+  set: (value: boolean) => {
+    config.value.oss = { ...(config.value.oss ?? defaultOSSConfig()), delivery_accelerate: value }
+  },
 })
 const s3Fields = [
   { key: 'bucket', label: 'admin.backup.imageStorage.bucket' },

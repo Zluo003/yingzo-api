@@ -186,11 +186,12 @@ func (s *DesktopUpdateService) UpdateStorage(ctx context.Context, input DesktopU
 	if err != nil {
 		return nil, infraerrors.BadRequest("DESKTOP_UPDATE_STORAGE_INVALID", err.Error())
 	}
-	if normalized.Backend == "local" {
+	switch normalized.Backend {
+	case "local":
 		if err := os.MkdirAll(s.effectiveLocalDir(normalized), 0o750); err != nil {
 			return nil, infraerrors.BadRequest("DESKTOP_UPDATE_LOCAL_DIR_UNAVAILABLE", err.Error())
 		}
-	} else if normalized.Backend == "oss" {
+	case "oss":
 		if s.aliyunOSS == nil {
 			return nil, infraerrors.BadRequest("DESKTOP_UPDATE_OSS_UNAVAILABLE", "阿里云 OSS 服务未初始化")
 		}
@@ -325,9 +326,10 @@ func (s *DesktopUpdateService) CreateFromFiles(ctx context.Context, input Deskto
 	// lose the database uniqueness race after the availability check; their
 	// cleanup must never overwrite or delete a previously successful release.
 	releaseKey := path.Join(input.Version, input.Platform, input.Arch, id.String())
-	if cfg.Backend == "r2" {
+	switch cfg.Backend {
+	case "r2":
 		releaseKey = path.Join(strings.Trim(cfg.R2.Prefix, "/"), releaseKey)
-	} else if cfg.Backend == "oss" {
+	case "oss":
 		releaseKey = path.Join(strings.Trim(cfg.OSS.Prefix, "/"), releaseKey)
 	}
 	storageKey := path.Join(releaseKey, filename)
@@ -641,14 +643,14 @@ func (s *DesktopUpdateService) refreshReleaseDownloadURL(ctx context.Context, it
 	if installerFilename == "" && item.InstallerStorageKey != "" {
 		installerFilename = path.Base(strings.ReplaceAll(item.InstallerStorageKey, "\\", "/"))
 	}
-	if item.StorageBackend == "oss" {
+	switch item.StorageBackend {
+	case "oss":
 		item.DownloadURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, item.PackageFilename, "")
 		if item.InstallerStorageKey != "" {
 			item.InstallerURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, installerFilename, "installer")
 		}
 		return nil
-	}
-	if item.StorageBackend == "local" {
+	case "local":
 		cfg, err := s.loadStorage(ctx)
 		if err != nil {
 			return err
@@ -659,26 +661,26 @@ func (s *DesktopUpdateService) refreshReleaseDownloadURL(ctx context.Context, it
 			item.InstallerURL = desktopUpdateDownloadURL(base, item.ID, installerFilename, "installer")
 		}
 		return nil
-	}
-	if item.StorageBackend != "r2" {
+	case "r2":
+		cfg, err := s.loadStorage(ctx)
+		if err != nil {
+			return err
+		}
+		if hasCustomDesktopUpdateDomain(cfg) {
+			item.DownloadURL = r2CustomDomain(cfg) + "/" + escapedDesktopUpdateKey(item.StorageKey)
+			if item.InstallerStorageKey != "" {
+				item.InstallerURL = r2CustomDomain(cfg) + "/" + escapedDesktopUpdateKey(item.InstallerStorageKey)
+			}
+		} else {
+			item.DownloadURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, item.PackageFilename, "")
+			if item.InstallerStorageKey != "" {
+				item.InstallerURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, installerFilename, "installer")
+			}
+		}
+		return nil
+	default:
 		return nil
 	}
-	cfg, err := s.loadStorage(ctx)
-	if err != nil {
-		return err
-	}
-	if hasCustomDesktopUpdateDomain(cfg) {
-		item.DownloadURL = r2CustomDomain(cfg) + "/" + escapedDesktopUpdateKey(item.StorageKey)
-		if item.InstallerStorageKey != "" {
-			item.InstallerURL = r2CustomDomain(cfg) + "/" + escapedDesktopUpdateKey(item.InstallerStorageKey)
-		}
-	} else {
-		item.DownloadURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, item.PackageFilename, "")
-		if item.InstallerStorageKey != "" {
-			item.InstallerURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, installerFilename, "installer")
-		}
-	}
-	return nil
 }
 
 func desktopUpdateDownloadURL(baseURL, id, filename, artifact string) string {

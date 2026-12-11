@@ -113,8 +113,8 @@ func (m *memoryAliyunOSSStore) PresignPut(_ context.Context, key string, opts Al
 		Method: "PUT",
 		URL:    "https://" + host + "/" + strings.TrimLeft(key, "/") + "?x-oss-signature=put",
 		Headers: map[string]string{
-			"Content-Type":            opts.ContentType,
-			"x-oss-forbid-overwrite":  "true",
+			"Content-Type":           opts.ContentType,
+			"x-oss-forbid-overwrite": "true",
 		},
 		ExpiresAt: time.Now().UTC().Add(10 * time.Minute),
 	}, nil
@@ -190,8 +190,10 @@ func (r *ossTestSettingRepo) Delete(_ context.Context, key string) error {
 
 type ossTestEncryptor struct{}
 
-func (ossTestEncryptor) Encrypt(plaintext string) (string, error)  { return "enc:" + plaintext, nil }
-func (ossTestEncryptor) Decrypt(ciphertext string) (string, error) { return strings.TrimPrefix(ciphertext, "enc:"), nil }
+func (ossTestEncryptor) Encrypt(plaintext string) (string, error) { return "enc:" + plaintext, nil }
+func (ossTestEncryptor) Decrypt(ciphertext string) (string, error) {
+	return strings.TrimPrefix(ciphertext, "enc:"), nil
+}
 
 func TestAliyunOSSServiceUpdateLoadAndTest(t *testing.T) {
 	repo := &ossTestSettingRepo{values: map[string]string{}}

@@ -1322,7 +1322,8 @@ func (h *AgentHandler) storeTemporaryAssetPart(c *gin.Context, key *service.APIK
 	defer func() { c.Set("assetStoreMs", float64(time.Since(storeStarted).Microseconds())/1000) }()
 	expires := time.Now().Add(time.Duration(runtime.Config.RetentionHours) * time.Hour)
 	backend, storageKey := "local", target
-	if runtime.Config.Backend == "s3" {
+	switch runtime.Config.Backend {
+	case "s3":
 		if runtime.Store == nil {
 			_ = os.RemoveAll(dir)
 			return nil, &temporaryAssetUploadError{status: http.StatusServiceUnavailable, code: "file_storage_unavailable"}
@@ -1341,7 +1342,7 @@ func (h *AgentHandler) storeTemporaryAssetPart(c *gin.Context, key *service.APIK
 		}
 		backend = "s3"
 		_ = os.RemoveAll(dir)
-	} else if runtime.Config.Backend == "oss" {
+	case "oss":
 		if runtime.OSSStore == nil {
 			_ = os.RemoveAll(dir)
 			return nil, &temporaryAssetUploadError{status: http.StatusServiceUnavailable, code: "file_storage_unavailable"}
