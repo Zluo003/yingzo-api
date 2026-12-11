@@ -365,11 +365,11 @@ func (s *DesktopUpdateService) CreateFromFiles(ctx context.Context, input Deskto
 		// download acceleration toggles take effect immediately for all releases.
 		base = desktopUpdatePublicBaseURL
 	}
-	downloadURL := fmt.Sprintf("%s/v1/updates/download/%s", strings.TrimRight(base, "/"), id.String())
+	downloadURL := desktopUpdateDownloadURL(base, id.String(), filename, "")
 	if cfg.Backend == "r2" && hasCustomDesktopUpdateDomain(cfg) {
 		downloadURL = r2CustomDomain(cfg) + "/" + escapedDesktopUpdateKey(storageKey)
 	}
-	installerURL := fmt.Sprintf("%s/v1/updates/download/%s?artifact=installer", strings.TrimRight(base, "/"), id.String())
+	installerURL := desktopUpdateDownloadURL(base, id.String(), installerFilename, "installer")
 	if cfg.Backend == "r2" && hasCustomDesktopUpdateDomain(cfg) {
 		installerURL = r2CustomDomain(cfg) + "/" + escapedDesktopUpdateKey(installerStorageKey)
 	}
@@ -602,14 +602,61 @@ func (s *DesktopUpdateService) RedirectURL(ctx context.Context, id string, artif
 	return "", nil
 }
 
+// VerifyDownloadFilename 校验带文件名下载路径中的文件名是否与对应已发布产物一致，
+// 防止 electron-updater 探测 .blockmap 等辅助后缀时误返回完整安装包。
+func (s *DesktopUpdateService) VerifyDownloadFilename(ctx context.Context, id, filename string, artifact ...string) error {
+	if strings.TrimSpace(filename) == "" {
+		return nil
+	}
+	item, err := s.getByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	return validateDesktopReleaseFilename(item, filename, artifact...)
+}
+
+func validateDesktopReleaseFilename(item *DesktopRelease, filename string, artifact ...string) error {
+	trimmed := strings.TrimSpace(filename)
+	if trimmed == "" {
+		return nil
+	}
+	if item == nil || item.Status != "published" {
+		return infraerrors.NotFound("DESKTOP_UPDATE_NOT_FOUND", "没有已发布的升级包")
+	}
+	_, expectedFilename, err := desktopReleaseArtifact(item, artifact...)
+	if err != nil {
+		return err
+	}
+	if trimmed != expectedFilename {
+		return infraerrors.NotFound("DESKTOP_UPDATE_FILE_NOT_FOUND", "升级包文件不存在")
+	}
+	return nil
+}
+
 func (s *DesktopUpdateService) refreshReleaseDownloadURL(ctx context.Context, item *DesktopRelease) error {
 	if item == nil {
 		return nil
 	}
+	installerFilename := item.InstallerFilename
+	if installerFilename == "" && item.InstallerStorageKey != "" {
+		installerFilename = path.Base(strings.ReplaceAll(item.InstallerStorageKey, "\\", "/"))
+	}
 	if item.StorageBackend == "oss" {
-		item.DownloadURL = fmt.Sprintf("%s/v1/updates/download/%s", desktopUpdatePublicBaseURL, item.ID)
+		item.DownloadURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, item.PackageFilename, "")
 		if item.InstallerStorageKey != "" {
-			item.InstallerURL = fmt.Sprintf("%s/v1/updates/download/%s?artifact=installer", desktopUpdatePublicBaseURL, item.ID)
+			item.InstallerURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, installerFilename, "installer")
+		}
+		return nil
+	}
+	if item.StorageBackend == "local" {
+		cfg, err := s.loadStorage(ctx)
+		if err != nil {
+			return err
+		}
+		base := effectivePublicBaseURL(cfg)
+		item.DownloadURL = desktopUpdateDownloadURL(base, item.ID, item.PackageFilename, "")
+		if item.InstallerStorageKey != "" {
+			item.InstallerURL = desktopUpdateDownloadURL(base, item.ID, installerFilename, "installer")
 		}
 		return nil
 	}
@@ -626,12 +673,26 @@ func (s *DesktopUpdateService) refreshReleaseDownloadURL(ctx context.Context, it
 			item.InstallerURL = r2CustomDomain(cfg) + "/" + escapedDesktopUpdateKey(item.InstallerStorageKey)
 		}
 	} else {
-		item.DownloadURL = fmt.Sprintf("%s/v1/updates/download/%s", desktopUpdatePublicBaseURL, item.ID)
+		item.DownloadURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, item.PackageFilename, "")
 		if item.InstallerStorageKey != "" {
-			item.InstallerURL = fmt.Sprintf("%s/v1/updates/download/%s?artifact=installer", desktopUpdatePublicBaseURL, item.ID)
+			item.InstallerURL = desktopUpdateDownloadURL(desktopUpdatePublicBaseURL, item.ID, installerFilename, "installer")
 		}
 	}
 	return nil
+}
+
+func desktopUpdateDownloadURL(baseURL, id, filename, artifact string) string {
+	trimmedBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	trimmedID := strings.TrimSpace(id)
+	cleanName := filepath.Base(strings.ReplaceAll(strings.TrimSpace(filename), "\\", "/"))
+	downloadURL := fmt.Sprintf("%s/v1/updates/download/%s", trimmedBase, trimmedID)
+	if cleanName != "" && cleanName != "." && cleanName != string(filepath.Separator) {
+		downloadURL += "/" + url.PathEscape(cleanName)
+	}
+	if artifact != "" {
+		downloadURL += "?artifact=" + url.QueryEscape(artifact)
+	}
+	return downloadURL
 }
 
 func (s *DesktopUpdateService) OpenPackage(ctx context.Context, id string, artifact ...string) (io.ReadCloser, *DesktopRelease, error) {

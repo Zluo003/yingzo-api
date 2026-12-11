@@ -223,3 +223,81 @@ func TestDesktopUploadQueueStagesChunksAndProcessesInBackground(t *testing.T) {
 		t.Fatalf("unexpected completed upload: %+v, %v", status, err)
 	}
 }
+
+func TestDesktopUpdateRefreshDownloadURLIncludesFilename(t *testing.T) {
+	svc := &DesktopUpdateService{defaultDir: t.TempDir()}
+
+	ossWin := &DesktopRelease{
+		ID:                  "84db7d03-1230-4ea2-9136-0ea140fb060b",
+		Version:             "0.2.40",
+		Platform:            "win32",
+		Arch:                "x64",
+		Status:              "published",
+		StorageBackend:      "oss",
+		PackageFilename:     "yingzo-0.2.40-win-x64.exe",
+		InstallerFilename:   "yingzo-0.2.40-win-x64.exe",
+		InstallerStorageKey: "desktop-updates/0.2.40/win32/x64/84db7d03-1230-4ea2-9136-0ea140fb060b/yingzo-0.2.40-win-x64.exe",
+		SHA512:              "sha512-win",
+		PackageSize:         1024,
+		CreatedAt:           time.Date(2026, 12, 9, 17, 44, 28, 0, time.UTC),
+	}
+	if err := svc.refreshReleaseDownloadURL(context.Background(), ossWin); err != nil {
+		t.Fatalf("refresh oss win release: %v", err)
+	}
+	wantWinURL := "https://updata.yingzo.art/v1/updates/download/84db7d03-1230-4ea2-9136-0ea140fb060b/yingzo-0.2.40-win-x64.exe"
+	if ossWin.DownloadURL != wantWinURL {
+		t.Fatalf("oss win DownloadURL = %q, want %q", ossWin.DownloadURL, wantWinURL)
+	}
+	wantWinInstallerURL := wantWinURL + "?artifact=installer"
+	if ossWin.InstallerURL != wantWinInstallerURL {
+		t.Fatalf("oss win InstallerURL = %q, want %q", ossWin.InstallerURL, wantWinInstallerURL)
+	}
+	if meta := string(generateDesktopUpdateMetadata(ossWin)); !strings.Contains(meta, `url: "`+wantWinURL+`"`) {
+		t.Fatalf("metadata missing .exe download URL: %s", meta)
+	}
+
+	localMac := &DesktopRelease{
+		ID:                  "627092e2-f3b3-4f70-a7ec-71e7635b7161",
+		StorageBackend:      "local",
+		PackageFilename:     "yingzo-0.2.40-mac-arm64.zip",
+		InstallerFilename:   "yingzo-0.2.40-mac-arm64.dmg",
+		InstallerStorageKey: "0.2.40/darwin/arm64/id/installer/yingzo-0.2.40-mac-arm64.dmg",
+	}
+	if err := svc.refreshReleaseDownloadURL(context.Background(), localMac); err != nil {
+		t.Fatalf("refresh local mac release: %v", err)
+	}
+	if localMac.DownloadURL != "https://updata.yingzo.art/v1/updates/download/627092e2-f3b3-4f70-a7ec-71e7635b7161/yingzo-0.2.40-mac-arm64.zip" {
+		t.Fatalf("unexpected local mac DownloadURL: %q", localMac.DownloadURL)
+	}
+	if localMac.InstallerURL != "https://updata.yingzo.art/v1/updates/download/627092e2-f3b3-4f70-a7ec-71e7635b7161/yingzo-0.2.40-mac-arm64.dmg?artifact=installer" {
+		t.Fatalf("unexpected local mac InstallerURL: %q", localMac.InstallerURL)
+	}
+}
+
+func TestValidateDesktopReleaseFilename(t *testing.T) {
+	item := &DesktopRelease{
+		Status:              "published",
+		StorageKey:          "desktop-updates/0.2.40/win32/x64/id/yingzo-0.2.40-win-x64.exe",
+		PackageFilename:     "yingzo-0.2.40-win-x64.exe",
+		InstallerStorageKey: "desktop-updates/0.2.40/win32/x64/id/installer/yingzo-0.2.40-win-x64-setup.exe",
+		InstallerFilename:   "yingzo-0.2.40-win-x64-setup.exe",
+	}
+
+	if err := validateDesktopReleaseFilename(item, ""); err != nil {
+		t.Fatalf("empty filename should remain compatible: %v", err)
+	}
+	if err := validateDesktopReleaseFilename(item, "yingzo-0.2.40-win-x64.exe"); err != nil {
+		t.Fatalf("matching package filename rejected: %v", err)
+	}
+	if err := validateDesktopReleaseFilename(item, "yingzo-0.2.40-win-x64-setup.exe", "installer"); err != nil {
+		t.Fatalf("matching installer filename rejected: %v", err)
+	}
+	if err := validateDesktopReleaseFilename(item, "yingzo-0.2.40-win-x64.exe.blockmap"); err == nil {
+		t.Fatal("blockmap suffix must be rejected with 404")
+	}
+	draft := *item
+	draft.Status = "draft"
+	if err := validateDesktopReleaseFilename(&draft, "yingzo-0.2.40-win-x64.exe"); err == nil {
+		t.Fatal("draft release download must be rejected")
+	}
+}

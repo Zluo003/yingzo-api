@@ -272,7 +272,14 @@ func (h *DesktopUpdateHandler) PublicMetadata(c *gin.Context) {
 
 func (h *DesktopUpdateHandler) PublicDownload(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
+	filename := strings.TrimSpace(c.Param("filename"))
 	artifact := c.Query("artifact")
+	if filename != "" {
+		if err := h.service.VerifyDownloadFilename(c.Request.Context(), id, filename, artifact); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
 	redirect, err := h.service.RedirectURL(c.Request.Context(), id, artifact)
 	if err != nil {
 		response.ErrorFrom(c, err)

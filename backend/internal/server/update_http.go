@@ -43,6 +43,8 @@ func ProvideUpdateHTTPServer(h *handler.Handlers) *UpdateHTTPServer {
 	updates.HEAD("/metadata/:id", h.Admin.DesktopUpdate.PublicMetadata)
 	updates.GET("/download/:id", h.Admin.DesktopUpdate.PublicDownload)
 	updates.HEAD("/download/:id", h.Admin.DesktopUpdate.PublicDownload)
+	updates.GET("/download/:id/:filename", h.Admin.DesktopUpdate.PublicDownload)
+	updates.HEAD("/download/:id/:filename", h.Admin.DesktopUpdate.PublicDownload)
 
 	addr := os.Getenv("YINGZO_UPDATE_ADDR")
 	if addr == "" {
