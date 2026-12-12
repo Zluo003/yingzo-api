@@ -64,6 +64,8 @@ func videoProviderAdapterForAccount(account *Account) videoProviderAdapter {
 		return jingyuVideoProviderAdapter{}
 	case videoProviderXingguang:
 		return xingguangVideoProviderAdapter{}
+	case videoProviderMaitoken:
+		return maitokenVideoProviderAdapter{}
 	default:
 		return aigodVideoProviderAdapter{}
 	}
@@ -89,6 +91,8 @@ func videoProviderAdapterByName(provider string) videoProviderAdapter {
 		return jingyuVideoProviderAdapter{}
 	case videoProviderXingguang:
 		return xingguangVideoProviderAdapter{}
+	case videoProviderMaitoken:
+		return maitokenVideoProviderAdapter{}
 	default:
 		return aigodVideoProviderAdapter{}
 	}

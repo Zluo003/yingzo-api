@@ -102,7 +102,7 @@
         </div>
 
         <button type="button" class="mt-3 w-full rounded-lg border-2 border-gray-200 p-3 text-left hover:border-primary-500 dark:border-dark-600" data-testid="image-platform-seedream" @click="emit('seedream')">
-          <span class="block text-sm font-semibold">Seedream 5.0 Pro / Flash · APIMart</span>
+          <span class="block text-sm font-semibold">Seedream 5.0 / 5.5 · APIMart / MaiToken</span>
           <span class="text-xs text-gray-500">{{ t('seedream.scope') }}</span>
         </button>
         <button type="button" class="mt-3 w-full rounded-lg border-2 border-gray-200 p-3 text-left hover:border-primary-500 dark:border-dark-600" data-testid="image-platform-midjourney" @click="emit('midjourney')">
@@ -4513,7 +4513,7 @@ function onCnPresetSelect(preset: { mode: CnAccountMode; protocol: CnApiProtocol
 }
 
 /** 视频上游平台，名称与后端适配器保持一致。 */
-type VideoProvider = 'aigod' | 'newtoken' | 'newtoken_official' | 'mikuapi' | 'jingyu' | 'xingguang' | 'apimart' | 'vipprompt' | 'vidu' | 'secureskill'
+type VideoProvider = 'aigod' | 'newtoken' | 'newtoken_official' | 'mikuapi' | 'jingyu' | 'xingguang' | 'maitoken' | 'apimart' | 'vipprompt' | 'vidu' | 'secureskill'
 
 const videoProvider = ref<VideoProvider>('aigod')
 const videoAPIPath = ref('/v1/videos')
@@ -4583,6 +4583,14 @@ const videoProviderDefaultsMap: Record<
     pollTimeoutMs: 900000,
     requestTimeoutMs: 60000,
     connectTimeoutMs: 15000
+  },
+  maitoken: {
+    baseUrl: 'https://api.mai-token.com',
+    apiPath: '/v1/videos',
+    pollIntervalMs: 5000,
+    pollTimeoutMs: 900000,
+    requestTimeoutMs: 60000,
+    connectTimeoutMs: 15000
   }
 }
 
@@ -4640,6 +4648,11 @@ const videoProviderOptions: {
     value: 'xingguang',
     labelKey: 'admin.accounts.video.providers.xingguang',
     hintKey: 'admin.accounts.video.xingguangAdapter'
+  },
+  {
+    value: 'maitoken',
+    labelKey: 'admin.accounts.video.providers.maitoken',
+    hintKey: 'admin.accounts.video.maitokenAdapter'
   }
 ]
 

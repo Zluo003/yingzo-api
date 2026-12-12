@@ -66,7 +66,7 @@ func normalizeSeedreamPriceTier(resolution string) (string, error) {
 	}
 }
 func (a *Account) IsSeedream() bool {
-	return a != nil && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey && a.Extra["image_provider"] == SeedreamProvider
+	return a != nil && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey && seedreamAccountProvider(a) != ""
 }
 
 type SeedreamLayerOptions struct {
@@ -316,22 +316,32 @@ func seedreamAreaTier(area, lowPixelLimit int64) string {
 }
 
 func normalizeSeedreamAccount(a *Account) error {
-	if a.Extra["image_provider"] != SeedreamProvider {
+	provider := seedreamAccountProvider(a)
+	if provider == "" {
 		return nil
 	}
 	if !a.IsSeedream() || strings.TrimSpace(a.GetCredential("api_key")) == "" {
-		return infraerrors.BadRequest("INVALID_SEEDREAM_ACCOUNT", "Seedream requires an OpenAI API-key image account and APIMart API key")
+		return infraerrors.BadRequest("INVALID_SEEDREAM_ACCOUNT", "Seedream requires an OpenAI API-key image account and upstream API key")
 	}
 	base := strings.TrimSpace(a.GetCredential("base_url"))
 	if base == "" {
-		base = "https://api.apimart.ai"
+		base = seedreamDefaultBaseURL(a)
 	}
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (strings.TrimRight(u.Path, "/") != "" && strings.TrimRight(u.Path, "/") != "/v1") {
 		return infraerrors.BadRequest("INVALID_SEEDREAM_ACCOUNT", "Seedream base URL must be an HTTPS origin or /v1 URL")
 	}
 	a.Credentials["base_url"] = strings.TrimRight(base, "/")
-	a.Credentials["model_mapping"] = map[string]any{SeedreamProModel: SeedreamProModel, SeedreamFlashModel: SeedreamFlashModel, Seedream55Model: Seedream55Model}
+	switch provider {
+	case SeedreamProviderMaitoken:
+		a.Credentials["model_mapping"] = map[string]any{
+			SeedreamProModel:   maitokenSeedreamDefaultModels[SeedreamProModel],
+			SeedreamFlashModel: maitokenSeedreamDefaultModels[SeedreamFlashModel],
+			Seedream55Model:    maitokenSeedreamDefaultModels[Seedream55Model],
+		}
+	default:
+		a.Credentials["model_mapping"] = map[string]any{SeedreamProModel: SeedreamProModel, SeedreamFlashModel: SeedreamFlashModel, Seedream55Model: Seedream55Model}
+	}
 	a.Extra["image_account"] = true
 	return nil
 }
@@ -448,7 +458,7 @@ func (s *DurableImageService) seedreamAccounts(ctx context.Context, snapshot *Se
 	})
 	available := []Account{}
 	for _, a := range accounts {
-		if a.IsSeedream() && a.IsSchedulable() {
+		if isSeedreamAccountCompatible(&a, &snapshot.Request) {
 			available = append(available, a)
 		}
 	}
@@ -528,6 +538,9 @@ func (s *DurableImageService) executeSeedream(ctx context.Context, snapshot *See
 	}
 	if err := s.auditSeedream(ctx, key, a, &snapshot.Request); err != nil {
 		return 403, nil, err
+	}
+	if seedreamAccountProvider(a) == SeedreamProviderMaitoken {
+		return s.executeMaitokenSeedream(ctx, a, &snapshot.Request, capture, started)
 	}
 	raw, err := json.Marshal(snapshot.Request)
 	if err != nil {

@@ -215,6 +215,10 @@ func TestVideoProviderServableResolutionMatrix(t *testing.T) {
 			VideoModelSeedance25: {VideoResolution480P, VideoResolution720P},
 			VideoModelHappyWan:   {VideoResolution480P, VideoResolution720P, VideoResolution1080P},
 		},
+		// maitoken（api.mai-token.com）：接入阿里 HappyWan（480p/720p/1080p）。
+		videoProviderMaitoken: {
+			VideoModelHappyWan: {VideoResolution480P, VideoResolution720P, VideoResolution1080P},
+		},
 	}
 
 	for provider, byModel := range expected {

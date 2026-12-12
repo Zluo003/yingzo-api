@@ -1560,6 +1560,9 @@ func normalizeVideoCreateRequestWithDynamicModel(req *VideoCreateRequest, dynami
 	if err := validateNewtokenOfficialOptions(req); err != nil {
 		return nil, err
 	}
+	if err := validateHappyWanVideoOptions(req); err != nil {
+		return nil, err
+	}
 	requestedDuration := req.Duration
 	if IsSeedanceModel(model) && req.Raw != nil {
 		if _, provided := req.Raw["duration"]; !provided && requestedDuration == 0 {
@@ -1648,7 +1651,10 @@ func normalizeVideoCreateRequestWithDynamicModel(req *VideoCreateRequest, dynami
 		}
 	}
 	if model == VideoModelHappyWan {
-		if err := validateHappyWanVideoRatio(ratio); err != nil {
+		if strings.EqualFold(strings.TrimSpace(ratio), "adaptive") {
+			ratio = "adaptive"
+		}
+		if err := validateHappyWanVideoRatio(ratio, stats.VideoCount > 0); err != nil {
 			return nil, err
 		}
 	}
@@ -2020,8 +2026,16 @@ func videoUpstreamBodyForAccount(account *Account, normalized *normalizedVideoRe
 }
 
 func isVideoAccountCompatibleForRequest(account *Account, normalized *normalizedVideoRequest) bool {
-	if normalized != nil && hasNewtokenOfficialReferences(normalized.Content, normalized.Raw) && videoAccountProvider(account) != videoProviderNewtokenOfficial {
-		return false
+	if normalized != nil && hasNewtokenOfficialReferences(normalized.Content, normalized.Raw) {
+		switch videoAccountProvider(account) {
+		case videoProviderNewtokenOfficial:
+		case videoProviderMaitoken:
+			if !isMaitokenHappyWanOmniReference(normalized) {
+				return false
+			}
+		default:
+			return false
+		}
 	}
 	if normalized != nil && normalized.Model == VideoModelSeedance25Flash && (videoFlashUpstreamModel(account) == "" || !IsSupportedVideoResolution(normalized.Model, normalized.Resolution)) {
 		return false
@@ -2036,7 +2050,7 @@ func isVideoAccountCompatibleForRequest(account *Account, normalized *normalized
 // unsupported request is routed to another upstream instead of failing there.
 func videoProviderNeedsRequestCompatibility(provider string) bool {
 	switch provider {
-	case videoProviderAigod, videoProviderNewtoken, videoProviderNewtokenOfficial, videoProviderMikuapi, videoProviderJingyu, videoProviderXingguang, videoProviderApimart, videoProviderVipprompt, videoProviderVidu, videoProviderSecureSkill:
+	case videoProviderAigod, videoProviderNewtoken, videoProviderNewtokenOfficial, videoProviderMikuapi, videoProviderJingyu, videoProviderXingguang, videoProviderMaitoken, videoProviderApimart, videoProviderVipprompt, videoProviderVidu, videoProviderSecureSkill:
 		return true
 	default:
 		return false
@@ -2239,6 +2253,9 @@ func SanitizeVideoClientError(code, message string) (string, string) {
 		"jingyuapi",
 		"api.jingyuapi.art",
 		"vipprompt",
+		"maitoken",
+		"mai-token",
+		"api.mai-token.com",
 		// Covers every newtoken upstream model id (sd2.0-720p-official, ...).
 		"-official",
 		"upstream",
@@ -2313,6 +2330,8 @@ func videoAccountProvider(account *Account) string {
 		return videoProviderJingyu
 	case videoProviderXingguang:
 		return videoProviderXingguang
+	case videoProviderMaitoken:
+		return videoProviderMaitoken
 	default:
 		return videoProviderAigod
 	}
@@ -2360,6 +2379,11 @@ func videoAccountDefaultDuration(account *Account, key string) time.Duration {
 		switch key {
 		case "poll_interval_ms":
 			return videoXingguangPollInterval
+		}
+	case videoProviderMaitoken:
+		switch key {
+		case "poll_interval_ms":
+			return videoMaitokenPollInterval
 		}
 	case videoProviderSecureSkill:
 		switch key {

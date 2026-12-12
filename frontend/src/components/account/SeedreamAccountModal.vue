@@ -2,14 +2,20 @@
   <BaseDialog :show="show" :title="t(account ? 'seedream.editTitle' : 'seedream.createTitle')" width="wide" @close="emit('close')">
     <form id="seedream-account-form" class="space-y-5" @submit.prevent="save">
       <div class="rounded-xl bg-primary-50 p-4 dark:bg-primary-900/20">
-        <p class="font-semibold">Seedream 5.0 Pro / Flash · APIMart</p>
-        <p class="input-hint">{{ t('seedream.scope') }}</p>
+        <p class="font-semibold">{{ currentProviderConfig.bannerTitle }}</p>
+        <p class="input-hint">{{ t(form.provider === SEEDREAM_PROVIDER_MAITOKEN ? 'seedream.maitokenScope' : 'seedream.scope') }}</p>
       </div>
+      <label class="input-label block">{{ t('seedream.provider') }}
+        <select v-model="form.provider" class="input mt-1" data-testid="seedream-provider">
+          <option :value="SEEDREAM_PROVIDER">{{ t('seedream.providers.apimart_seedream') }}</option>
+          <option :value="SEEDREAM_PROVIDER_MAITOKEN">{{ t('seedream.providers.maitoken_seedream') }}</option>
+        </select>
+      </label>
       <div class="grid gap-4 sm:grid-cols-2">
         <label class="input-label">{{ t('admin.accounts.accountName') }}<input v-model="form.name" class="input mt-1" required maxlength="100" data-testid="seedream-name" /></label>
-        <label class="input-label">Base URL<input v-model="form.baseUrl" class="input mt-1" type="url" required placeholder="https://api.apimart.ai" data-testid="seedream-base-url" /></label>
+        <label class="input-label">Base URL<input v-model="form.baseUrl" class="input mt-1" type="url" required :placeholder="currentProviderConfig.baseUrl" data-testid="seedream-base-url" /></label>
       </div>
-      <label class="input-label block">APIMart API Key
+      <label class="input-label block">{{ currentProviderConfig.apiKeyLabel }}
         <input v-model="form.apiKey" class="input mt-1" type="password" autocomplete="new-password" :required="!account" :placeholder="account ? t('midjourney.keepKey') : 'sk-…'" data-testid="seedream-api-key" />
       </label>
       <div class="grid gap-4 sm:grid-cols-3">
@@ -40,7 +46,14 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { adminAPI } from '@/api'
 import type { Account, AdminGroup, Proxy } from '@/types'
-import { SEEDREAM_MODELS, SEEDREAM_PROVIDER } from './seedream'
+import {
+  SEEDREAM_MODELS,
+  SEEDREAM_PROVIDER,
+  SEEDREAM_PROVIDER_CONFIG,
+  SEEDREAM_PROVIDER_MAITOKEN,
+  getSeedreamProvider,
+  type SeedreamProvider,
+} from './seedream'
 
 const props = defineProps<{ show: boolean; account?: Account | null; groups: AdminGroup[]; proxies: Proxy[] }>()
 const emit = defineEmits<{ close: []; created: [payload: { imageModels: string[] }]; updated: [account: Account] }>()
@@ -48,13 +61,47 @@ const { t } = useI18n()
 const saving = ref(false)
 const error = ref('')
 const compatibleGroups = computed(() => props.groups.filter(g => g.platform === 'openai' || g.kind === 'agent'))
-const form = reactive({ name: '', notes: '', baseUrl: 'https://api.apimart.ai', apiKey: '', concurrency: 1, priority: 1, proxyId: null as number | null, groupIds: [] as number[] })
+const form = reactive({
+  provider: SEEDREAM_PROVIDER as SeedreamProvider,
+  name: '',
+  notes: '',
+  baseUrl: SEEDREAM_PROVIDER_CONFIG[SEEDREAM_PROVIDER].baseUrl,
+  apiKey: '',
+  concurrency: 1,
+  priority: 1,
+  proxyId: null as number | null,
+  groupIds: [] as number[],
+})
+const currentProviderConfig = computed(() => SEEDREAM_PROVIDER_CONFIG[form.provider])
+
 watch(() => [props.show, props.account] as const, () => {
   if (!props.show) return
   const a = props.account
-  Object.assign(form, { name: a?.name ?? '', notes: a?.notes ?? '', baseUrl: String(a?.credentials?.base_url || 'https://api.apimart.ai'), apiKey: '', concurrency: a?.concurrency ?? 1, priority: a?.priority ?? 1, proxyId: a?.proxy_id ?? null, groupIds: a?.group_ids ? [...a.group_ids] : compatibleGroups.value.filter(g => g.kind === 'agent').map(g => g.id) })
+  const provider = a ? getSeedreamProvider(a) : SEEDREAM_PROVIDER
+  const defaultBaseUrl = SEEDREAM_PROVIDER_CONFIG[provider].baseUrl
+  Object.assign(form, {
+    provider,
+    name: a?.name ?? '',
+    notes: a?.notes ?? '',
+    baseUrl: String(a?.credentials?.base_url || defaultBaseUrl),
+    apiKey: '',
+    concurrency: a?.concurrency ?? 1,
+    priority: a?.priority ?? 1,
+    proxyId: a?.proxy_id ?? null,
+    groupIds: a?.group_ids ? [...a.group_ids] : compatibleGroups.value.filter(g => g.kind === 'agent').map(g => g.id),
+  })
   error.value = ''
 }, { immediate: true })
+
+watch(() => form.provider, (nextProvider, prevProvider) => {
+  if (!prevProvider || nextProvider === prevProvider) return
+  const prevDefault = SEEDREAM_PROVIDER_CONFIG[prevProvider]?.baseUrl
+  const current = form.baseUrl.trim()
+  if (!current || current === prevDefault) {
+    form.baseUrl = SEEDREAM_PROVIDER_CONFIG[nextProvider].baseUrl
+  }
+})
+
 async function save() {
   if (saving.value) return
   error.value = ''
@@ -65,11 +112,24 @@ async function save() {
   } catch { error.value = t('midjourney.invalidUrl'); return }
   saving.value = true
   try {
-    const credentials: Record<string, unknown> = { ...props.account?.credentials, base_url: form.baseUrl.trim(), model_mapping: Object.fromEntries(SEEDREAM_MODELS.map(model => [model, model])) }
+    const credentials: Record<string, unknown> = {
+      ...props.account?.credentials,
+      base_url: form.baseUrl.trim(),
+      model_mapping: { ...SEEDREAM_PROVIDER_CONFIG[form.provider].modelMapping },
+    }
     // Redacted credentials returned by the API must never overwrite a saved key.
     delete credentials.api_key
     if (form.apiKey.trim()) credentials.api_key = form.apiKey.trim()
-    const payload = { name: form.name.trim(), notes: form.notes, credentials, extra: { ...props.account?.extra, image_account: true, image_provider: SEEDREAM_PROVIDER }, concurrency: form.concurrency, priority: form.priority, proxy_id: form.proxyId, group_ids: form.groupIds }
+    const payload = {
+      name: form.name.trim(),
+      notes: form.notes,
+      credentials,
+      extra: { ...props.account?.extra, image_account: true, image_provider: form.provider },
+      concurrency: form.concurrency,
+      priority: form.priority,
+      proxy_id: form.proxyId,
+      group_ids: form.groupIds,
+    }
     if (props.account) {
       const updated = await adminAPI.accounts.update(props.account.id, payload)
       emit('updated', updated)
@@ -78,7 +138,9 @@ async function save() {
       emit('created', { imageModels: SEEDREAM_MODELS })
     }
     emit('close')
-  } catch (e: any) { error.value = e?.response?.data?.message || e?.message || t('midjourney.saveFailed') }
-  finally { saving.value = false }
+  } catch (e: unknown) {
+    const err = e as { response?: { data?: { message?: string } }; message?: string }
+    error.value = err?.response?.data?.message || err?.message || t('midjourney.saveFailed')
+  } finally { saving.value = false }
 }
 </script>

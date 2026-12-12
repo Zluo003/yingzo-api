@@ -510,7 +510,7 @@ func TestXingguangHappyWanSpecRoutingAndPayload(t *testing.T) {
 
 	for _, provider := range supportedVideoProviders {
 		adapter := videoProviderAdapterByName(provider)
-		wantCompatible := provider == videoProviderXingguang || provider == videoProviderNewtokenOfficial
+		wantCompatible := provider == videoProviderXingguang || provider == videoProviderNewtokenOfficial || provider == videoProviderMaitoken
 		for _, resolution := range []string{VideoResolution480P, VideoResolution720P, VideoResolution1080P} {
 			require.Equal(t, wantCompatible, adapter.Compatible(VideoModelHappyWan, resolution),
 				"provider=%s resolution=%s", provider, resolution)

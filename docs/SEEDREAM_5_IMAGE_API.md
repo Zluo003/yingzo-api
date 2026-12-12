@@ -1,6 +1,6 @@
 # Seedream 5.0 Pro / Flash 和 5.5 下游对接指南
 
-核对日期：2026-11-19。上游为 APIMart，下游使用 Yingzo 地址与 Yingzo API Key。
+核对日期：2026-12-12。上游支持 **APIMart**（`apimart_seedream`）与 **MaiToken**（`maitoken_seedream`），下游使用 Yingzo 地址与 Yingzo API Key。
 
 | 模型 | 对外模型 ID | 接口 |
 | --- | --- | --- |
@@ -14,12 +14,14 @@
 
 1. 部署后端及管理前端。复用已有异步图片任务和 Agent 输入图片计费字段，不增加数据库迁移。
 2. 系统设置 → 素材存储 → 生成结果，配置本地或对象存储，并开启异步图片任务。关闭时新请求返回 `503 image_tasks_disabled`，已接受任务仍能轮询、结算和退款。
-3. 账户管理 → 添加图片模型 → **Seedream 5.x · APIMart**。填写 APIMart API Key，Base URL 默认 `https://api.apimart.ai`，也支持末尾 `/v1`。可配置并发、优先级、代理及绑定分组。
+3. 账户管理 → 添加图片模型 → **Seedream 5.0 / 5.5 · APIMart / MaiToken**。选择上游渠道（APIMart 默认 `https://api.apimart.ai`，MaiToken 默认 `https://api.mai-token.com`，均支持末尾 `/v1`），填写对应上游 API Key。可配置并发、优先级、代理及绑定分组。
 4. 专用账户同时声明三个模型，不参与文本或普通同步 OpenAI 图片调度。编辑时 API Key 留空保留旧值；测试账户只请求 `/v1/models` 检查连接和鉴权，不创建付费图片。
 5. Yingzo Agent → 图片计费，同步模型后，为需要启用的模型配置 **1.5K、2K 两个输出价格**，再启用模型。1K 与 1.5K 共用 1.5K 价格，不填写独立 1K 或 4K 价格。
 6. 同一表格可设置免费参考图数量和超额输入图片单价。5.0 默认首张参考图免费，超额单价留空时也不收费。5.5 默认零张免费，超过免费数量时须明确设置单张价格，可填 `0`。请根据实际采购成本设置，系统不会自动套用 APIMart 的标价。
 
-账户保存为 `platform=openai`、`type=apikey`、`extra.image_account=true`、`extra.image_provider=apimart_seedream`，已有专用账户可直接同步发现 5.5。
+账户保存为 `platform=openai`、`type=apikey`、`extra.image_account=true`，`extra.image_provider` 为 `apimart_seedream` 或 `maitoken_seedream`，已有专用账户可直接同步发现 5.5。
+
+**MaiToken 渠道差异与调度**：MaiToken 走 `POST/GET /v1/images/tasks` 异步接口，模型名自动映射为点号格式（`seedream-5.5` / `seedream-5.0-pro` / `seedream-5.0-flash`），宽高比会自动换算为符合 1K/1.5K/2K 面积分档的精确像素 `WxH` 提交到 `resolution`，支持公网 URL 多参考图编辑与原生图层拆分（5.5 支持 `layer_max_count` 2–30）。对于 Base64 `data:` URI、非拆图 `background=transparent`、5.5 `max_images > 30` 或开启 `text_recognition` OCR 的请求，调度器会自动跳过 MaiToken 账号路由到 APIMart 账号。
 
 也支持普通 OpenAI 分组：配置分组或渠道的两个输出档位图片价格（或按次价格），遵循现有图片倍率。5.0 从第二张参考图计费，5.5 从第一张计费。为对应的 `<model>:input` 规则配置 `per_request` 单价，可填 `0`。
 

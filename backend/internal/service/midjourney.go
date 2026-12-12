@@ -509,7 +509,7 @@ func (e *midjourneyHTTPError) Error() string {
 func (s *DurableImageService) apimartImageHTTP(ctx context.Context, a *Account, method, path string, body []byte) ([]byte, error) {
 	base := strings.TrimSuffix(strings.TrimRight(a.GetCredential("base_url"), "/"), "/v1")
 	if base == "" {
-		base = "https://api.apimart.ai"
+		base = seedreamDefaultBaseURL(a)
 	}
 	base, err := s.openAI.validateUpstreamBaseURL(base)
 	if err != nil {
@@ -540,7 +540,7 @@ func (s *DurableImageService) apimartImageHTTP(ctx context.Context, a *Account, 
 		return nil, err
 	}
 	if len(data) > 2*1024*1024 {
-		return nil, errors.New("APIMart image response too large")
+		return nil, errors.New("image upstream response too large")
 	}
 	return data, nil
 }

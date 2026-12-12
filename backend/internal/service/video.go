@@ -27,8 +27,8 @@ const (
 	VideoModelViduQ4Preview      = "vidu-q4-preview"
 	// magi-2 经 secure-skill 渠道提供；上游 magi-2-times 由账号 model_mapping 选择。
 	VideoModelMagi2 = "magi-2"
-	// happywan（阿里百炼全能参考视频生成模型）支持经 newtoken_official（NewToken 官方协议）与
-	// xingguang（xingapi.top）渠道提供；优速版 happywan-prime 等上游名由账号 model_mapping 覆写。
+	// happywan（阿里百炼全能参考视频生成模型）支持经 newtoken_official（NewToken 官方协议）、
+	// xingguang（xingapi.top）与 maitoken（api.mai-token.com）渠道提供；优速版 happywan-prime 等上游名由账号 model_mapping 覆写。
 	VideoModelHappyWan = "happywan"
 
 	VideoResolution480P  = "480p"
@@ -96,7 +96,7 @@ var (
 // the catalog comes from each account's model_mapping; those fall back to
 // videoDefaultModelSpec.
 var videoModelSpecs = map[string]videoModelSpec{
-	// happywan（阿里百炼全能参考视频生成，经 newtoken_official / xingguang 接入）：480p/720p/1080p、
+	// happywan（阿里百炼全能参考视频生成，经 newtoken_official / xingguang / maitoken 接入）：480p/720p/1080p、
 	// 2–45 整数秒、六种固定画幅；参考图 ≤50、视频 ≤10、音频 ≤10（合计 ≤70），
 	// 参考视频单段 2–45 秒且合计 ≤45 秒（单文件 ≤200 MiB）。
 	VideoModelHappyWan: {

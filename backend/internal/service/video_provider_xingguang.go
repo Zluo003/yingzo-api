@@ -295,9 +295,13 @@ func validateHappyWanVideoContent(prompt string) error {
 	return nil
 }
 
-// validateHappyWanVideoRatio 在参数层拒绝上游不接受的画幅；auto 等哨兵值同样无效。
-func validateHappyWanVideoRatio(ratio string) error {
+// validateHappyWanVideoRatio 在参数层拒绝上游不接受的画幅；auto 哨兵值无效，
+// adaptive 仅在携带参考视频时允许（由 maitoken 渠道承接）。
+func validateHappyWanVideoRatio(ratio string, hasReferenceVideo bool) error {
 	spec, _ := videoSpecForModel(VideoModelHappyWan)
+	if hasReferenceVideo && strings.EqualFold(strings.TrimSpace(ratio), "adaptive") {
+		return nil
+	}
 	if !videoRatioInList(spec.AspectRatios, ratio) {
 		return videoBadRequest("invalid_video_ratio", "Invalid happywan video ratio")
 	}

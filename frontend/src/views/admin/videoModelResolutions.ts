@@ -54,7 +54,7 @@ export const NEWTOKEN_OFFICIAL_MODEL_IDS: Record<string, string> = {
 }
 
 /** 视频上游平台名，与后端 supportedVideoProviders 对齐。 */
-export type VideoProviderName = 'aigod' | 'newtoken' | 'newtoken_official' | 'mikuapi' | 'jingyu' | 'xingguang' | 'apimart' | 'vipprompt' | 'vidu' | 'secureskill'
+export type VideoProviderName = 'aigod' | 'newtoken' | 'newtoken_official' | 'mikuapi' | 'jingyu' | 'xingguang' | 'maitoken' | 'apimart' | 'vipprompt' | 'vidu' | 'secureskill'
 
 /**
  * 各上游适配器当前能路由的模型——仅用于「上游平台」下拉的分组提示，
@@ -77,7 +77,9 @@ export const VIDEO_PROVIDER_SUPPORTED_MODELS: Record<
   jingyu: ['seedance-2.0', 'seedance-2.5'],
   // xingguang 接 seedance-2.0 / 2.5（480p/720p）与 happywan（480p/720p/1080p）；
   // 档位与时长/画幅的渠道硬约束由适配器闸门兜底。
-  xingguang: ['seedance-2.0', 'seedance-2.5', 'happywan']
+  xingguang: ['seedance-2.0', 'seedance-2.5', 'happywan'],
+  // maitoken（api.mai-token.com）接入阿里 HappyWan（480p/720p/1080p，4–45s）。
+  maitoken: ['happywan']
 }
 
 /** 报告哪些上游平台能服务给定的全部模型；未选模型时返回全部平台。 */

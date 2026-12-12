@@ -188,7 +188,7 @@ describe('CreateAccountModal video mode', () => {
     expect(payload.credentials.model_mapping).toEqual({ 'magi-2': 'magi-2' })
   })
 
-  it('offers newtoken_official and xingguang for happywan and saves tiers, range, and custom mapping', async () => {
+  it('offers newtoken_official, xingguang and maitoken for happywan and saves tiers, range, and custom mapping', async () => {
     const wrapper = await mountVideoModal()
     await wrapper.get('[data-testid="video-model-dropdown"]').trigger('click')
     for (const model of ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.5', 'grok-imagine-video-1.5', 'kling-v3-omni', 'kling-v4', 'happywan']) {
@@ -196,7 +196,7 @@ describe('CreateAccountModal video mode', () => {
     }
     await flushPromises()
     const select = wrapper.get('[data-testid="video-provider-select"]')
-    expect(select.findAll('option').map(option => option.element.value)).toEqual(['newtoken_official', 'xingguang'])
+    expect(select.findAll('option').map(option => option.element.value)).toEqual(['newtoken_official', 'xingguang', 'maitoken'])
     await wrapper.get('[data-testid="video-upstream-model-happywan"]').setValue('happywan-prime')
     const officialPayload = await submitVideoAccount(wrapper)
     expect(officialPayload.extra.video_provider).toBe('newtoken_official')
@@ -213,6 +213,15 @@ describe('CreateAccountModal video mode', () => {
     expect(xingguangPayload.extra.base_url).toBe('https://xingapi.top')
     expect(xingguangPayload.extra.api_path).toBe('/v1/videos')
     expect(xingguangPayload.credentials.model_mapping).toEqual({ 'happywan': 'happywan-prime' })
+
+    await select.setValue('maitoken')
+    await flushPromises()
+    const maitokenPayload = await submitVideoAccount(wrapper)
+    expect(maitokenPayload.extra.video_provider).toBe('maitoken')
+    expect(maitokenPayload.extra.base_url).toBe('https://api.mai-token.com')
+    expect(maitokenPayload.extra.api_path).toBe('/v1/videos')
+    expect(maitokenPayload.extra.poll_interval_ms).toBe(5000)
+    expect(maitokenPayload.credentials.model_mapping).toEqual({ 'happywan': 'happywan-prime' })
   })
 
   it('selects the official adapter for Mini and preserves account overrides', async () => {
