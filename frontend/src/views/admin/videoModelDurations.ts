@@ -26,6 +26,8 @@ const VIDEO_MODEL_DURATION_RANGES: Record<string, VideoModelDurationRange> = {
   'seedance-2.0-mini': { min: 4, max: 15 },
   'seedance-2.5': { min: 4, max: 30 },
   'seedance-2.5-flash': { min: 4, max: 30 },
+  'seedance-2.6': { min: 4, max: 30 },
+  'seedance-2.6-flash': { min: 4, max: 30 },
   'grok-imagine-video-1.5': { min: 1, max: 15 },
   'minimax-h3': { min: 4, max: 15 },
   'minimax-h3-max': { min: 5, max: 15 },

@@ -227,7 +227,7 @@ describe('EditAccountModal video resolutions', () => {
 
   it('loads legacy accounts with no model restriction as an explicit selection of all models', async () => {
     const account = buildVideoAccount()
-    const allModels = ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5', 'seedance-2.5-flash', 'grok-imagine-video-1.5', 'minimax-h3', 'minimax-h3-max', 'kling-v3-omni', 'kling-v4', 'vidu-q4-preview', 'magi-2', 'happywan']
+    const allModels = ['seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5', 'seedance-2.5-flash', 'seedance-2.6', 'seedance-2.6-flash', 'grok-imagine-video-1.5', 'minimax-h3', 'minimax-h3-max', 'kling-v3-omni', 'kling-v4', 'vidu-q4-preview', 'magi-2', 'happywan']
     delete account.credentials.model_mapping
     const wrapper = mountModal(account)
     await flushPromises()
@@ -277,6 +277,67 @@ describe('EditAccountModal video resolutions', () => {
     expect(payload.extra.video_model_durations['seedance-2.0-mini']).toEqual([8])
     expect(payload.extra.video_model_capabilities['seedance-2.0-mini'].max_reference_images).toBe(1)
     expect(payload.credentials.model_mapping).toEqual({ 'seedance-2.0-mini': 'custom-mini' })
+  })
+
+  it('restores maitoken with Seedance 2.5 4K, 2.6 series defaults, and custom settings', async () => {
+    const account = buildVideoAccount({
+      video_provider: 'maitoken',
+      base_url: 'https://api.mai-token.com',
+      api_path: '/v1/videos',
+      poll_interval_ms: 5000,
+      video_model_resolutions: {
+        'seedance-2.5': ['720p', '4K'],
+        'seedance-2.6': ['720p', '4K'],
+        'seedance-2.6-flash': ['1080p']
+      },
+      video_model_durations: {
+        'seedance-2.6': [4, 15, 30],
+        'seedance-2.6-flash': [5, 10]
+      },
+      video_model_capabilities: {
+        'seedance-2.6': { max_reference_images: 12 },
+        'seedance-2.6-flash': { max_reference_videos: 2 }
+      }
+    })
+    account.credentials.model_mapping = {
+      'seedance-2.5': 'seedance-2.5',
+      'seedance-2.6': 'seedance-2.6',
+      'seedance-2.6-flash': 'sdj-2.6-flash-vip'
+    }
+    const wrapper = mountModal(account)
+    await flushPromises()
+
+    expect(wrapper.get('option[value="maitoken"]').text()).toBe('admin.accounts.video.providers.maitoken')
+    expect((wrapper.get('select').element as HTMLSelectElement).value).toBe('maitoken')
+    expect(wrapper.find('[data-testid="video-resolution-seedance-2.5-4K"]').exists()).toBe(true)
+    expect(resolutionChip(wrapper, 'seedance-2.5', '4K').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[data-testid="video-resolution-seedance-2.6-480p"]').exists()).toBe(false)
+    expect(resolutionChip(wrapper, 'seedance-2.6', '4K').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[data-testid="video-resolution-seedance-2.6-flash-4K"]').exists()).toBe(false)
+    expect(resolutionChip(wrapper, 'seedance-2.6-flash', '1080p').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-testid="video-upstream-model-seedance-2.5"]').attributes('placeholder')).toBe('sdj-2.5')
+    expect(wrapper.get('[data-testid="video-upstream-model-seedance-2.6"]').attributes('placeholder')).toBe('sdj-2.6')
+    expect(wrapper.get('[data-testid="video-upstream-model-seedance-2.6-flash"]').attributes('placeholder')).toBe('sdj-2.6-flash')
+    expect(wrapper.get('[data-testid="video-upstream-model-seedance-2.6-flash"]').element).toHaveProperty('value', 'sdj-2.6-flash-vip')
+
+    const payload = await submitEdit(wrapper)
+    expect(payload.extra.video_provider).toBe('maitoken')
+    expect(payload.extra.base_url).toBe('https://api.mai-token.com')
+    expect(payload.extra.api_path).toBe('/v1/videos')
+    expect(payload.extra.video_model_resolutions).toEqual({
+      'seedance-2.5': ['720p', '4K'],
+      'seedance-2.6': ['720p', '4K'],
+      'seedance-2.6-flash': ['1080p']
+    })
+    expect(payload.extra.video_model_durations['seedance-2.6']).toEqual([4, 15, 30])
+    expect(payload.extra.video_model_durations['seedance-2.6-flash']).toEqual([5, 10])
+    expect(payload.extra.video_model_capabilities['seedance-2.6'].max_reference_images).toBe(12)
+    expect(payload.extra.video_model_capabilities['seedance-2.6-flash'].max_reference_videos).toBe(2)
+    expect(payload.credentials.model_mapping).toEqual({
+      'seedance-2.5': 'seedance-2.5',
+      'seedance-2.6': 'seedance-2.6',
+      'seedance-2.6-flash': 'sdj-2.6-flash-vip'
+    })
   })
 
   it('restores the saved resolution whitelist from extra', async () => {

@@ -126,7 +126,8 @@ echo "== 3. 内联 base64 参考视频：时长必须由平台 ffprobe 探测 ==
 VIDEO_B64="$("${COMPOSE[@]}" exec -T sub2api sh -lc 'base64 /tmp/ref-smoke.mp4' | tr -d '\r\n')"
 [ -n "$VIDEO_B64" ] || { echo "FAIL: 无法生成测试视频"; cleanup; exit 1; }
 
-# seedance-2.5 不支持 4k：请求会在渠道闸门被拒，此时已过素材解析，仍未触达上游、未计费。
+# seedance-2.5 的 4K 仅在配置了 newtoken_official / maitoken 4K 账号与对应定价时放行；
+# 本地开发库未配置 4K 渠道或定价时请求会在渠道/计费闸门被拒，此时已过素材解析，仍未触达上游、未计费。
 RESPONSE="$(curl -s -w '\n%{http_code}' -X POST "$BASE/v1/videos" \
   -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
   -d "{\"model\":\"seedance-2.5\",\"prompt\":\"reference video smoke test\",\"duration\":8,\"resolution\":\"4k\",\"content\":[{\"type\":\"video_url\",\"role\":\"reference_video\",\"video_url\":{\"url\":\"data:video/mp4;base64,$VIDEO_B64\"}}]}")"

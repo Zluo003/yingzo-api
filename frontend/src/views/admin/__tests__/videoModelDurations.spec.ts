@@ -21,6 +21,12 @@ describe('video model durations', () => {
     expect(videoModelDurations('seedance-2.5')).toEqual(
       Array.from({ length: 27 }, (_, i) => i + 4)
     )
+    expect(videoModelDurations('seedance-2.6')).toEqual(
+      Array.from({ length: 27 }, (_, i) => i + 4)
+    )
+    expect(videoModelDurations('seedance-2.6-flash')).toEqual(
+      Array.from({ length: 27 }, (_, i) => i + 4)
+    )
     expect(videoModelDurations('grok-imagine-video-1.5')).toEqual(
       Array.from({ length: 15 }, (_, i) => i + 1)
     )
@@ -37,6 +43,10 @@ describe('video model durations', () => {
     const defaults = defaultVideoModelDurations()
     expect(defaults['seedance-2.0-fast'][0]).toBe(4)
     expect(defaults['seedance-2.0-fast'].at(-1)).toBe(15)
+    expect(defaults['seedance-2.6'][0]).toBe(4)
+    expect(defaults['seedance-2.6'].at(-1)).toBe(30)
+    expect(defaults['seedance-2.6-flash'][0]).toBe(4)
+    expect(defaults['seedance-2.6-flash'].at(-1)).toBe(30)
     expect(defaults['grok-imagine-video-1.5'][0]).toBe(1)
     expect(defaults['kling-v3-omni'][0]).toBe(3)
   })

@@ -12,6 +12,8 @@ func TestSupportedVideoDurationsArePerModelRanges(t *testing.T) {
 	require.Equal(t, secondsRange(4, 15), SupportedVideoDurations(VideoModelSeedance20))
 	require.Equal(t, secondsRange(4, 15), SupportedVideoDurations(VideoModelSeedance20Fast))
 	require.Equal(t, secondsRange(4, 30), SupportedVideoDurations(VideoModelSeedance25))
+	require.Equal(t, secondsRange(4, 30), SupportedVideoDurations(VideoModelSeedance26))
+	require.Equal(t, secondsRange(4, 30), SupportedVideoDurations(VideoModelSeedance26Flash))
 	require.Equal(t, secondsRange(1, 15), SupportedVideoDurations(VideoModelGrokImagineVideo15))
 	require.Equal(t, secondsRange(3, 15), SupportedVideoDurations(VideoModelKlingV3Omni))
 	require.Equal(t, secondsRange(2, 45), SupportedVideoDurations(VideoModelHappyWan))
@@ -42,6 +44,8 @@ func secondsRange(minSeconds, maxSeconds int) []int {
 
 func TestSupportedVideoAspectRatiosCoverAllBuiltInAndCustomModels(t *testing.T) {
 	require.Equal(t, []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}, SupportedVideoAspectRatios(VideoModelSeedance25Flash))
+	require.Equal(t, []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}, SupportedVideoAspectRatios(VideoModelSeedance26))
+	require.Equal(t, []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}, SupportedVideoAspectRatios(VideoModelSeedance26Flash))
 	require.Equal(t, []string{"1:1", "9:16", "16:9", "3:4", "4:3"}, SupportedVideoAspectRatios(VideoModelViduQ4Preview))
 	require.Equal(t, []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"}, SupportedVideoAspectRatios(VideoModelGrokImagineVideo15))
 	require.Equal(t, []string{"16:9", "9:16", "1:1"}, SupportedVideoAspectRatios(VideoModelKlingV3Omni))

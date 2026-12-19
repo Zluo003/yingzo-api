@@ -1557,7 +1557,7 @@ func normalizeVideoCreateRequestWithDynamicModel(req *VideoCreateRequest, dynami
 	} else if !IsSupportedVideoResolution(model, resolution) {
 		return nil, videoBadRequest("invalid_video_resolution", "Invalid video resolution")
 	}
-	if err := validateNewtokenOfficialOptions(req); err != nil {
+	if err := validateSeedanceVideoOptions(req); err != nil {
 		return nil, err
 	}
 	if err := validateHappyWanVideoOptions(req); err != nil {
@@ -1606,8 +1606,11 @@ func normalizeVideoCreateRequestWithDynamicModel(req *VideoCreateRequest, dynami
 			return nil, err
 		}
 	}
-	if err := validateVideoAbilityInput(model, ability, prompt, stats); err != nil {
-		return nil, err
+	isEmptyPromptDraftUpgrade := ability == videoAbilityTextToVideo && strings.TrimSpace(prompt) == "" && hasSeedanceDraftUpgrade(model, content, req.Raw) && stats.ImageCount == 0 && stats.VideoCount == 0 && stats.AudioCount == 0
+	if !isEmptyPromptDraftUpgrade {
+		if err := validateVideoAbilityInput(model, ability, prompt, stats); err != nil {
+			return nil, err
+		}
 	}
 	if model == VideoModelViduQ4Preview {
 		if err := validateViduVideoInput(req, ability, prompt, content); err != nil {
@@ -1639,6 +1642,12 @@ func normalizeVideoCreateRequestWithDynamicModel(req *VideoCreateRequest, dynami
 			ratio = "auto"
 		}
 		if ratio != "" && !isSeedance25Ratio(ratio) {
+			return nil, videoBadRequest("invalid_video_ratio", "Invalid video ratio")
+		}
+	}
+	if isSeedance26Family(model) {
+		ratio = strings.TrimSpace(ratio)
+		if ratio != "" && !isSeedanceAspectRatio(ratio) {
 			return nil, videoBadRequest("invalid_video_ratio", "Invalid video ratio")
 		}
 	}
@@ -1994,6 +2003,10 @@ func isSeedance25Family(model string) bool {
 	return model == VideoModelSeedance25 || model == VideoModelSeedance25Flash
 }
 
+func isSeedance26Family(model string) bool {
+	return model == VideoModelSeedance26 || model == VideoModelSeedance26Flash
+}
+
 // Identity entries select the adapter default; wildcard mappings must not opt other accounts into Flash.
 func videoFlashUpstreamModel(account *Account) string {
 	if account != nil {
@@ -2006,6 +2019,8 @@ func videoFlashUpstreamModel(account *Account) string {
 		return newtokenOfficialModels[VideoModelSeedance25Flash]
 	case videoProviderXingguang:
 		return "seedance2.5-flash-M"
+	case videoProviderMaitoken:
+		return videoMaitokenSeedance25FlashModel
 	default:
 		return ""
 	}
@@ -2013,7 +2028,9 @@ func videoFlashUpstreamModel(account *Account) string {
 
 // Reuse the channel's 2.5 payload and mode restrictions without changing the billed model or its limits.
 func videoProtocolRequest(account *Account, request *normalizedVideoRequest) *normalizedVideoRequest {
-	if request != nil && request.Model == VideoModelSeedance25Flash && videoAccountProvider(account) != videoProviderNewtokenOfficial {
+	provider := videoAccountProvider(account)
+	if request != nil && request.Model == VideoModelSeedance25Flash &&
+		provider != videoProviderNewtokenOfficial && provider != videoProviderMaitoken {
 		protocol := *request
 		protocol.Model = VideoModelSeedance25
 		return &protocol
@@ -2030,7 +2047,7 @@ func isVideoAccountCompatibleForRequest(account *Account, normalized *normalized
 		switch videoAccountProvider(account) {
 		case videoProviderNewtokenOfficial:
 		case videoProviderMaitoken:
-			if !isMaitokenHappyWanOmniReference(normalized) {
+			if !isMaitokenOfficialFeatureCompatible(normalized) {
 				return false
 			}
 		default:
@@ -2135,6 +2152,8 @@ func (s *VideoService) recordVideoAccountFailure(ctx context.Context, account *A
 	switch mapped.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		_ = s.accountRepo.SetError(ctx, account.ID, message)
+	case http.StatusPaymentRequired:
+		_ = s.accountRepo.SetTempUnschedulable(ctx, account.ID, time.Now().UTC().Add(1*time.Minute), "video service insufficient balance (402)")
 	case http.StatusTooManyRequests:
 		_ = s.accountRepo.SetRateLimited(ctx, account.ID, time.Now().UTC().Add(1*time.Minute))
 	case 0:

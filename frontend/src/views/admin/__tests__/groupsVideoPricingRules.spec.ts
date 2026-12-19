@@ -21,6 +21,8 @@ describe('video group pricing rules', () => {
       'seedance-2.0-mini',
       'seedance-2.5',
       'seedance-2.5-flash',
+      'seedance-2.6',
+      'seedance-2.6-flash',
       'grok-imagine-video-1.5',
       'minimax-h3',
       'minimax-h3-max',
@@ -49,9 +51,14 @@ describe('video group pricing rules', () => {
       '4K'
     ])
     expect(videoPricingResolutions('seedance-2.5-flash')).toEqual(['480p', '720p'])
+    expect(videoPricingResolutions('seedance-2.6')).toEqual(['720p', '1080p', '4K'])
+    expect(videoPricingResolutions('seedance-2.6-flash')).toEqual(['720p', '1080p'])
     expect(videoPricingResolutions('happywan')).toEqual(['480p', '720p', '1080p'])
-    for (const model of ['seedance-2.0-fast', 'seedance-2.5-flash'] as const) {
+    for (const model of ['seedance-2.0-fast', 'seedance-2.5-flash', 'seedance-2.6-flash'] as const) {
       expect(videoPricingResolutions(model)).not.toContain('4K')
+    }
+    for (const model of ['seedance-2.6', 'seedance-2.6-flash'] as const) {
+      expect(videoPricingResolutions(model)).not.toContain('480p')
     }
   })
 
@@ -136,6 +143,12 @@ describe('video group pricing rules', () => {
     form.video_pricing_rules[0].model_code = 'seedance-2.0-fast'
     onVideoPricingModelChange(form, 0)
     expect(form.video_pricing_rules[0].resolution).toBe('480p')
+
+    form.video_pricing_rules[0].video_channel_id = 'chan-maitoken'
+    form.video_pricing_rules[0].model_code = 'seedance-2.6'
+    onVideoPricingModelChange(form, 0)
+    expect(form.video_pricing_rules[0].resolution).toBe('720p')
+    expect(form.video_pricing_rules[0].video_channel_id).toBe('chan-maitoken')
   })
 })
 

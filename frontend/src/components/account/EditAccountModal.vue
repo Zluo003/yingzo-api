@@ -219,7 +219,7 @@
           v-if="account.platform === 'video' && editSelectedVideoModels.length > 0"
           v-model="editVideoUpstreamModels"
           :models="editSelectedVideoModels"
-          :default-models="editVideoProvider === 'newtoken_official' ? NEWTOKEN_OFFICIAL_MODEL_IDS : undefined"
+          :default-models="editVideoDefaultUpstreamModels"
         />
         <!--
           分辨率/时长白名单：只展示上方模型白名单中选中的模型。
@@ -3154,6 +3154,7 @@ import {
   serializeVideoModelResolutions,
   toggleVideoResolution,
   NEWTOKEN_OFFICIAL_MODEL_IDS,
+  MAITOKEN_MODEL_IDS,
   videoModelResolutions
 } from '@/views/admin/videoModelResolutions'
 import {
@@ -3349,6 +3350,11 @@ const editVideoDefaultsMap: Record<
 const editVideoDefaultsFor = (provider: VideoProvider) =>
   editVideoDefaultsMap[provider] ?? editVideoDefaultsMap.aigod
 const editVideoProviderDefaults = computed(() => editVideoDefaultsFor(editVideoProvider.value))
+const editVideoDefaultUpstreamModels = computed(() => {
+  if (editVideoProvider.value === 'newtoken_official') return NEWTOKEN_OFFICIAL_MODEL_IDS
+  if (editVideoProvider.value === 'maitoken') return MAITOKEN_MODEL_IDS
+  return undefined
+})
 const resolvedEditVideoAPIPath = computed(
   () => editVideoAPIPath.value.trim() || editVideoProviderDefaults.value.apiPath
 )

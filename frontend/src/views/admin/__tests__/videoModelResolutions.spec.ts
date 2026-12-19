@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  MAITOKEN_MODEL_IDS,
   VIDEO_MODEL_CODES,
   VIDEO_MODEL_RESOLUTIONS,
   defaultVideoModelResolutions,
   parseVideoModelResolutions,
   serializeVideoModelResolutions,
   toggleVideoResolution,
-  videoModelResolutions
+  videoModelResolutions,
+  videoProvidersServing
 } from '../videoModelResolutions'
 
 describe('video model resolutions', () => {
@@ -18,6 +20,8 @@ describe('video model resolutions', () => {
       'seedance-2.0-mini',
       'seedance-2.5',
       'seedance-2.5-flash',
+      'seedance-2.6',
+      'seedance-2.6-flash',
       'grok-imagine-video-1.5',
       'minimax-h3',
       'minimax-h3-max',
@@ -39,6 +43,32 @@ describe('video model resolutions', () => {
       '720p',
       '1080p',
       '4K'
+    ])
+    expect(videoModelResolutions('seedance-2.5', 'newtoken_official')).toEqual([
+      '480p',
+      '720p',
+      '1080p',
+      '4K'
+    ])
+    expect(videoModelResolutions('seedance-2.5', 'maitoken')).toEqual([
+      '480p',
+      '720p',
+      '1080p',
+      '4K'
+    ])
+    expect(videoModelResolutions('seedance-2.5', 'mikuapi')).toEqual([
+      '480p',
+      '720p',
+      '1080p'
+    ])
+    expect(videoModelResolutions('seedance-2.6')).toEqual([
+      '720p',
+      '1080p',
+      '4K'
+    ])
+    expect(videoModelResolutions('seedance-2.6-flash')).toEqual([
+      '720p',
+      '1080p'
     ])
     expect(videoModelResolutions('grok-imagine-video-1.5')).toEqual([
       '480p',
@@ -68,6 +98,8 @@ describe('video model resolutions', () => {
       'seedance-2.0-mini': ['480p', '720p'],
       'seedance-2.5': ['480p', '720p', '1080p', '4K'],
       'seedance-2.5-flash': ['480p', '720p'],
+      'seedance-2.6': ['720p', '1080p', '4K'],
+      'seedance-2.6-flash': ['720p', '1080p'],
       'grok-imagine-video-1.5': ['480p', '720p', '1080p'],
       'minimax-h3': ['768p', '2K'],
       'minimax-h3-max': ['480p', '768p', '1080p'],
@@ -153,6 +185,8 @@ describe('video model resolutions', () => {
       // 而不是留空（留空会读成"什么都不支持"，与后端相反）。
       'seedance-2.5': ['480p', '720p', '1080p', '4K'],
       'seedance-2.5-flash': ['480p', '720p'],
+      'seedance-2.6': ['720p', '1080p', '4K'],
+      'seedance-2.6-flash': ['720p', '1080p'],
       'grok-imagine-video-1.5': ['480p', '720p', '1080p'],
       'minimax-h3': ['768p', '2K'],
       'minimax-h3-max': ['480p', '768p', '1080p'],
@@ -191,5 +225,35 @@ describe('video model resolutions', () => {
     const selection = defaultVideoModelResolutions()
     const payload = serializeVideoModelResolutions(selection)!
     expect(parseVideoModelResolutions(payload)).toEqual(selection)
+  })
+
+  it('maps MaiToken defaults and routes Seedance 2.6 series exclusively to maitoken', () => {
+    expect(MAITOKEN_MODEL_IDS).toEqual({
+      'seedance-2.0': 'sdj-2.0',
+      'seedance-2.0-fast': 'sdj-2.0-fast',
+      'seedance-2.0-mini': 'sdj-2.0-mini',
+      'seedance-2.5': 'sdj-2.5',
+      'seedance-2.5-flash': 'sdj-2.5-flash',
+      'seedance-2.6': 'sdj-2.6',
+      'seedance-2.6-flash': 'sdj-2.6-flash',
+      'happywan': 'happywan'
+    })
+    expect(videoProvidersServing(['seedance-2.6'])).toEqual(['maitoken'])
+    expect(videoProvidersServing(['seedance-2.6-flash'])).toEqual(['maitoken'])
+    expect(videoProvidersServing(['seedance-2.6', 'seedance-2.6-flash'])).toEqual([
+      'maitoken'
+    ])
+    expect(
+      videoProvidersServing([
+        'seedance-2.0',
+        'seedance-2.0-fast',
+        'seedance-2.0-mini',
+        'seedance-2.5',
+        'seedance-2.5-flash',
+        'seedance-2.6',
+        'seedance-2.6-flash',
+        'happywan'
+      ])
+    ).toEqual(['maitoken'])
   })
 })

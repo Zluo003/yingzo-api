@@ -135,7 +135,7 @@ describe('CreateAccountModal video mode', () => {
       select.findAll('option').map((option) => option.element.value)
     expect(optionValues()).toEqual(['mikuapi'])
 
-    // 取消 grok / kling 后，四个平台都能服务剩余的 Seedance 系列。
+    // 取消 grok / kling 后，五个平台都能服务剩余的 Seedance 系列。
     await wrapper.get('[data-testid="video-model-dropdown"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="video-model-grok-imagine-video-1.5"]').trigger('click')
@@ -144,7 +144,7 @@ describe('CreateAccountModal video mode', () => {
     await flushPromises()
 
     // jingyu 不服务 seedance-2.0-fast，因此不在可服务平台里。
-    expect(optionValues()).toEqual(['aigod', 'newtoken_official', 'newtoken', 'mikuapi'])
+    expect(optionValues()).toEqual(['aigod', 'newtoken_official', 'newtoken', 'mikuapi', 'maitoken'])
     // 早期清理掉的上游不能悄悄回来。
     expect(optionValues()).not.toContain('ycyapi')
   })
@@ -232,7 +232,7 @@ describe('CreateAccountModal video mode', () => {
     }
     await flushPromises()
     const select = wrapper.get('[data-testid="video-provider-select"]')
-    expect(select.findAll('option').map(option => option.element.value)).toEqual(['newtoken_official'])
+    expect(select.findAll('option').map(option => option.element.value)).toEqual(['newtoken_official', 'maitoken'])
     const mini = wrapper.get('[data-testid="video-upstream-model-seedance-2.0-mini"]')
     expect(wrapper.find('[data-testid="video-resolution-seedance-2.5-4K"]').exists()).toBe(true)
     expect(mini.attributes('placeholder')).toBe('doubao-seedance-2-0-mini-260615')
@@ -249,6 +249,59 @@ describe('CreateAccountModal video mode', () => {
       'seedance-2.0-fast': 'seedance-2.0-fast',
       'seedance-2.0-mini': 'my-official-mini',
       'seedance-2.5': 'seedance-2.5'
+    })
+  })
+
+  it('selects maitoken for Seedance 2.6 / 2.6-flash, exposes 2.5 4K and sdj-* defaults', async () => {
+    const wrapper = await mountVideoModal()
+    await wrapper.get('[data-testid="video-model-dropdown"]').trigger('click')
+    for (const model of [
+      'seedance-2.0',
+      'seedance-2.0-fast',
+      'grok-imagine-video-1.5',
+      'kling-v3-omni',
+      'kling-v4',
+      'seedance-2.6',
+      'seedance-2.6-flash'
+    ]) {
+      await wrapper.get(`[data-testid="video-model-${model}"]`).trigger('click')
+    }
+    await flushPromises()
+
+    const select = wrapper.get('[data-testid="video-provider-select"]')
+    expect(select.findAll('option').map(option => option.element.value)).toEqual(['maitoken'])
+    expect(wrapper.find('[data-testid="video-resolution-seedance-2.5-4K"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="video-resolution-seedance-2.6-480p"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="video-resolution-seedance-2.6-4K"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="video-resolution-seedance-2.6-flash-480p"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="video-resolution-seedance-2.6-flash-4K"]').exists()).toBe(false)
+
+    expect(wrapper.get('[data-testid="video-upstream-model-seedance-2.5"]').attributes('placeholder')).toBe('sdj-2.5')
+    expect(wrapper.get('[data-testid="video-upstream-model-seedance-2.6"]').attributes('placeholder')).toBe('sdj-2.6')
+    const flashInput = wrapper.get('[data-testid="video-upstream-model-seedance-2.6-flash"]')
+    expect(flashInput.attributes('placeholder')).toBe('sdj-2.6-flash')
+    await flashInput.setValue('sdj-2.6-flash-custom')
+
+    const payload = await submitVideoAccount(wrapper)
+    expect(payload.extra.video_provider).toBe('maitoken')
+    expect(payload.extra.base_url).toBe('https://api.mai-token.com')
+    expect(payload.extra.api_path).toBe('/v1/videos')
+    expect(payload.extra.poll_interval_ms).toBe(5000)
+    expect(payload.extra.video_model_resolutions).toEqual({
+      'seedance-2.5': ['480p', '720p', '1080p', '4K'],
+      'seedance-2.6': ['720p', '1080p', '4K'],
+      'seedance-2.6-flash': ['720p', '1080p']
+    })
+    expect(payload.extra.video_model_durations['seedance-2.6']).toEqual(
+      Array.from({ length: 27 }, (_, i) => i + 4)
+    )
+    expect(payload.extra.video_model_durations['seedance-2.6-flash']).toEqual(
+      Array.from({ length: 27 }, (_, i) => i + 4)
+    )
+    expect(payload.credentials.model_mapping).toEqual({
+      'seedance-2.5': 'seedance-2.5',
+      'seedance-2.6': 'seedance-2.6',
+      'seedance-2.6-flash': 'sdj-2.6-flash-custom'
     })
   })
 

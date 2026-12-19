@@ -279,7 +279,7 @@ export default {
         viduAdapter: 'Vidu Q4 Preview：图生视频 / 参考生视频，3–16 秒，540p/720p/1080p/2K/4K；最多 15 张参考图和 3 段参考音频。',
         apimartAdapter: 'MiniMax H3 / H3 Max; /v1/tasks; H3: 768p/2K, 4–15s; H3 Max: 480p/768p/1080p, 5–15s',
         xingguangAdapter: 'xingapi.top /v1/videos 异步接口：可提交文生与参考生视频（实际能力以上游模型为准），支持 Seedance 2.0（默认 seedance2.0-933，可改映射）、2.5（默认 seedance2.5；均 480p/720p）与阿里 HappyWan（默认 happywan，可经 model_mapping 改上游公开名；480p/720p/1080p、2–45 秒、图 ≤50 / 视频 ≤10 / 音频 ≤10，合计 ≤70，透传 generate_audio）；画幅透传 16:9/9:16/21:9/1:1/4:3/3:4，成片从带鉴权的 /content 回捞。参考视频上限可按账号能力配置收敛',
-        maitokenAdapter: 'api.mai-token.com /v1/videos 异步接口：接入阿里 HappyWan（默认 happywan，可经 model_mapping 覆写）；480p/720p/1080p、4–45 秒，支持文生、首帧/首尾帧、全模态参考（图 ≤50 / 视频 ≤10 / 音频 ≤10，合计 ≤70）以及 omni_reference_task_type（auto/reference/edit/extend）与参考视频 adaptive 画幅，成片为 CDN 公开直链。',
+        maitokenAdapter: 'api.mai-token.com /v1/videos 异步接口：支持 Seedance 2.0 / 2.0 Fast / 2.0 Mini / 2.5（含 4K 与 draft）/ 2.5 Flash / 2.6（720p/1080p/4K，固定画幅，4–30 秒）/ 2.6 Flash（720p/1080p，固定画幅，4–30 秒；默认 sdj-* 映射）与阿里 HappyWan（默认 happywan，480p/720p/1080p，4–45 秒），均支持经 model_mapping 覆写上游名与公网素材 URL，成片为 CDN 公开直链。',
         models: '视频模型',
         upstreamModels: '上游模型名',
         upstreamModelsHint: '为已选视频模型指定上游模型名；留空使用适配器默认名称，填写后将覆盖默认映射。',

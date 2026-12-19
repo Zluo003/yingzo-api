@@ -35,7 +35,33 @@ func (n newtokenOfficialVideoProviderAdapter) CompatibleRequest(r *normalizedVid
 	if r.GeneratedSeconds < spec.MinSeconds || r.GeneratedSeconds > spec.MaxSeconds {
 		return false
 	}
-	mode, _ := r.Raw["omni_reference_task_type"].(string)
+	stats := inspectVideoContent(r.Content)
+	mode := ""
+	if IsSeedanceModel(r.Model) {
+		if _, hasDraftTaskID := r.Raw["draft_task_id"]; hasDraftTaskID {
+			return false
+		}
+		if rawMode, exists := r.Raw["omni_reference_task_type"]; exists {
+			m, ok := rawMode.(string)
+			if !ok || !isSeedance25Family(r.Model) || stats.VideoCount == 0 {
+				return false
+			}
+			mode = strings.TrimSpace(m)
+			switch mode {
+			case "reference", "auto":
+			case "edit":
+				if !r.RatioProvided || r.Ratio != "auto" || r.RequestedDuration != -1 {
+					return false
+				}
+			case "extend":
+				if !r.RatioProvided || r.Ratio != "auto" || r.RequestedDuration == -1 || r.GeneratedSeconds <= 0 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
 	// The gateway's generic auto-duration estimate must never replace an
 	// explicitly requested official-protocol sentinel on the wire.
 	if r.RequestedDuration == -1 && mode != "edit" {
@@ -45,7 +71,6 @@ func (n newtokenOfficialVideoProviderAdapter) CompatibleRequest(r *normalizedVid
 	if r.RatioProvided && !isSeedanceAspectRatio(r.Ratio) && !adaptiveRatio {
 		return false
 	}
-	stats := inspectVideoContent(r.Content)
 	if stats.ImageCount > spec.MaxRefImages || stats.VideoCount > spec.MaxRefVideos || stats.AudioCount > spec.MaxRefAudios || (spec.MaxRefTotal > 0 && stats.ImageCount+stats.VideoCount+stats.AudioCount > spec.MaxRefTotal) {
 		return false
 	}
@@ -179,7 +204,7 @@ var seedanceAssetReferencePattern = regexp.MustCompile(`^asset://[A-Za-z0-9][A-Z
 func IsSeedanceAssetReference(raw string) bool { return seedanceAssetReferencePattern.MatchString(raw) }
 
 func hasNewtokenOfficialReferences(content []VideoContent, raw map[string]any) bool {
-	for _, key := range []string{"draft", "omni_reference_task_type"} {
+	for _, key := range []string{"draft", "draft_task_id", "omni_reference_task_type"} {
 		if _, ok := raw[key]; ok {
 			return true
 		}
@@ -197,7 +222,29 @@ func hasNewtokenOfficialReferences(content []VideoContent, raw map[string]any) b
 	return false
 }
 
-func validateNewtokenOfficialOptions(req *VideoCreateRequest) error {
+// hasSeedanceDraftUpgrade 判断请求是否为 seedance-2.5 的样片升级请求（顶层 draft_task_id
+// 或 content[].draft_task），用于在参数层放行无 prompt 的纯样片升级请求。
+func hasSeedanceDraftUpgrade(model string, content []VideoContent, raw map[string]any) bool {
+	if strings.TrimSpace(model) != VideoModelSeedance25 {
+		return false
+	}
+	if strings.TrimSpace(stringFromMap(raw, "draft_task_id")) != "" {
+		return true
+	}
+	for _, item := range content {
+		if strings.EqualFold(strings.TrimSpace(item.Type), "draft_task") &&
+			strings.TrimSpace(stringFromMap(item.DraftTask, "id")) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// validateSeedanceVideoOptions 校验 Seedance 模型族的扩展选项（draft / draft_task /
+// draft_task_id / omni_reference_task_type / seed / watermark 等）。
+// 仅渠道专属的约束（如 newtoken_official 要求 edit 必须 adaptive + duration:-1，或
+// maitoken 2.5-flash 拒绝 extend）由各自适配器的 CompatibleRequest 把关。
+func validateSeedanceVideoOptions(req *VideoCreateRequest) error {
 	model := strings.TrimSpace(req.Model)
 	if !IsSeedanceModel(model) {
 		return nil
@@ -233,6 +280,12 @@ func validateNewtokenOfficialOptions(req *VideoCreateRequest) error {
 	if _, ok := req.Raw["draft"]; ok && model != VideoModelSeedance25 {
 		return bad()
 	}
+	if value, ok := req.Raw["draft_task_id"]; ok {
+		id, valid := value.(string)
+		if !valid || model != VideoModelSeedance25 || strings.TrimSpace(id) == "" {
+			return bad()
+		}
+	}
 	for _, item := range req.Content {
 		if strings.EqualFold(strings.TrimSpace(item.Type), "draft_task") && (model != VideoModelSeedance25 || strings.TrimSpace(stringFromMap(item.DraftTask, "id")) == "") {
 			return bad()
@@ -240,19 +293,53 @@ func validateNewtokenOfficialOptions(req *VideoCreateRequest) error {
 	}
 	if value, ok := req.Raw["omni_reference_task_type"]; ok {
 		mode, valid := value.(string)
-		if !valid || !isSeedance25Family(model) || inspectVideoContent(normalizeVideoContent(req.Content)).VideoCount == 0 {
+		if !valid {
 			return bad()
 		}
-		switch mode {
-		case "reference", "auto":
-		case "edit", "extend":
-			if firstNonEmptyVideoString(req.Ratio, req.AspectRatio, req.AspectRatioCamel) != "adaptive" || (mode == "edit" && req.Duration != -1) {
+		mode = strings.TrimSpace(mode)
+		stats := inspectVideoContent(normalizeVideoContent(req.Content))
+		switch {
+		case isSeedance25Family(model):
+			switch mode {
+			case "reference", "auto":
+				if stats.FirstFrameCount > 0 || stats.LastFrameCount > 0 {
+					return bad()
+				}
+			case "edit":
+				if stats.VideoCount == 0 || stats.FirstFrameCount > 0 || stats.LastFrameCount > 0 {
+					return bad()
+				}
+			case "extend":
+				if stats.VideoCount == 0 || stats.FirstFrameCount > 0 || stats.LastFrameCount > 0 {
+					return bad()
+				}
+				if _, provided := req.Raw["duration"]; provided && req.Duration <= 0 {
+					return bad()
+				}
+				if req.Duration < 0 {
+					return bad()
+				}
+			default:
 				return bad()
 			}
-			if mode == "extend" && req.Duration <= 0 {
+		case isSeedance26Family(model):
+			if stats.FirstFrameCount > 0 || stats.LastFrameCount > 0 {
+				return bad()
+			}
+			switch mode {
+			case "reference":
+				if stats.ReferenceImageCount+stats.ReferenceVideoCount+stats.ReferenceAudioCount == 0 {
+					return bad()
+				}
+			case "edit", "extend":
+				if stats.VideoCount == 0 {
+					return bad()
+				}
+			default:
 				return bad()
 			}
 		default:
+			// Seedance 2.0 / 2.0-fast / 2.0-mini 及未知变体不支持 omni_reference_task_type。
 			return bad()
 		}
 	}

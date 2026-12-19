@@ -84,6 +84,8 @@ func TestAgentCatalogModelPublishesPerModelVideoDurations(t *testing.T) {
 		{service.VideoModelSeedance20, 4, 15},
 		{service.VideoModelSeedance20Fast, 4, 15},
 		{service.VideoModelSeedance25, 4, 30},
+		{service.VideoModelSeedance26, 4, 30},
+		{service.VideoModelSeedance26Flash, 4, 30},
 		{service.VideoModelViduQ4Preview, 3, 16},
 		{service.VideoModelHappyWan, 2, 45},
 		// 账号 model_mapping 里的自定义视频模型走 legacy 兜底窗口（4-15），
@@ -119,6 +121,8 @@ func TestAgentCatalogModelPublishesAudioOnlyReferenceCapability(t *testing.T) {
 		{service.VideoModelSeedance20Fast, false},
 		// 2.5 与 2.0 系列同规则：纯参考音频不允许，字段必须显式声明（而不是省略）。
 		{service.VideoModelSeedance25, false},
+		{service.VideoModelSeedance26, false},
+		{service.VideoModelSeedance26Flash, false},
 		{service.VideoModelHappyWan, false},
 		{"seedance-custom", false},
 	}

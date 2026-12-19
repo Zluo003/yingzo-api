@@ -16,6 +16,8 @@ const (
 	VideoModelSeedance20Mini  = "seedance-2.0-mini"
 	VideoModelSeedance25      = "seedance-2.5"
 	VideoModelSeedance25Flash = "seedance-2.5-flash"
+	VideoModelSeedance26      = "seedance-2.6"
+	VideoModelSeedance26Flash = "seedance-2.6-flash"
 
 	// 经 mikuapi 渠道提供的 Grok Imagine 与可灵视频。下游暴露的是网关自定义名
 	// （Grok 去掉 -preview 后缀、可灵省略 video- 前缀），与上游模型名的映射由
@@ -194,6 +196,44 @@ var videoModelSpecs = map[string]videoModelSpec{
 		MaxRefImages: 10, MaxRefVideos: 5, MaxRefAudios: 5, MaxRefTotal: 20,
 		MaxRefVideoSeconds: videoSeedance25MaxDuration, MaxRefVideoTotalSeconds: videoSeedance25MaxDuration,
 	},
+	// seedance-2.6（经 maitoken 接入，上游默认 sdj-2.6）：720p/1080p/4K、4–30 整数秒
+	// （不支持 -1）、六种固定画幅（不支持 adaptive/auto）；参考图 ≤30、视频 ≤10、
+	// 音频 ≤10（合计 ≤50），参考视频单段 2–30 秒且总时长 ≤30 秒，音频须搭配视觉素材。
+	VideoModelSeedance26: {
+		Resolutions:             []string{VideoResolution720P, VideoResolution1080P, VideoResolution4K},
+		AspectRatios:            videoSeedanceAspectRatios,
+		DefaultResolution:       VideoResolution720P,
+		AutoDurationSeconds:     0,
+		MinSeconds:              videoMinDurationSeconds,
+		MaxSeconds:              videoSeedance25MaxDuration,
+		MaxRefImages:            30,
+		MaxRefVideos:            10,
+		MaxRefAudios:            10,
+		MaxRefTotal:             videoSeedance25MaxReferences,
+		MinRefVideoSeconds:      2,
+		MaxRefVideoSeconds:      videoSeedance25MaxDuration,
+		MaxRefVideoTotalSeconds: videoSeedance25MaxDuration,
+		AudioNeedsVisual:        true,
+	},
+	// seedance-2.6-flash（经 maitoken 接入，上游默认 sdj-2.6-flash）：720p/1080p、
+	// 4–30 整数秒（不支持 -1）、六种固定画幅（不支持 adaptive/auto）；参考图 ≤10、
+	// 视频 ≤5、音频 ≤5（合计 ≤20），参考视频单段 2–30 秒且总时长 ≤30 秒，音频须搭配视觉素材。
+	VideoModelSeedance26Flash: {
+		Resolutions:             []string{VideoResolution720P, VideoResolution1080P},
+		AspectRatios:            videoSeedanceAspectRatios,
+		DefaultResolution:       VideoResolution720P,
+		AutoDurationSeconds:     0,
+		MinSeconds:              videoMinDurationSeconds,
+		MaxSeconds:              videoSeedance25MaxDuration,
+		MaxRefImages:            10,
+		MaxRefVideos:            5,
+		MaxRefAudios:            5,
+		MaxRefTotal:             20,
+		MinRefVideoSeconds:      2,
+		MaxRefVideoSeconds:      videoSeedance25MaxDuration,
+		MaxRefVideoTotalSeconds: videoSeedance25MaxDuration,
+		AudioNeedsVisual:        true,
+	},
 	// grok-imagine-video-1.5（mikuapi，上游名 grok-imagine-video-1.5-preview）：时长 1-15 秒，清晰度 480p/720p/
 	// 1080p；参考素材只有图片（参考图模式实测 7 张），没有尾帧语义。上游差异
 	// （创建端点、首帧模式互斥、画幅拉伸等）全部由 mikuapi 适配器吸收，下游
@@ -278,8 +318,8 @@ func IsSupportedVideoModel(model string) bool {
 	return ok
 }
 
-// SupportedVideoModels 是本仓库对外提供的视频模型清单：Seedance 四档 + 经
-// mikuapi 渠道提供的 Grok Imagine 与可灵。
+// SupportedVideoModels 是本仓库对外提供的视频模型清单：Seedance 2.0/2.5/2.6 全系 +
+// Grok Imagine / 可灵 / MiniMax H3 / Vidu / Magi-2 / HappyWan。
 // 新增可对外提供的模型时必须同时改这里和 videoModelSpecs，否则分组候选模型不会包含它。
 func SupportedVideoModels() []string {
 	return []string{
@@ -288,6 +328,8 @@ func SupportedVideoModels() []string {
 		VideoModelSeedance20Mini,
 		VideoModelSeedance25,
 		VideoModelSeedance25Flash,
+		VideoModelSeedance26,
+		VideoModelSeedance26Flash,
 		VideoModelGrokImagineVideo15,
 		VideoModelKlingV3Omni,
 		VideoModelKlingV4,

@@ -127,7 +127,8 @@ func TestNewtokenOfficialVideoModesAndRouting(t *testing.T) {
 		require.Equal(t, tc.ratio, out["ratio"])
 		for _, provider := range supportedVideoProviders {
 			account := &Account{Extra: map[string]any{"video_provider": provider}}
-			require.Equal(t, provider == videoProviderNewtokenOfficial, isVideoAccountCompatibleForRequest(account, r), provider)
+			want := provider == videoProviderNewtokenOfficial || provider == videoProviderMaitoken
+			require.Equal(t, want, isVideoAccountCompatibleForRequest(account, r), provider)
 		}
 	}
 	for _, raw := range []string{
@@ -135,7 +136,6 @@ func TestNewtokenOfficialVideoModesAndRouting(t *testing.T) {
 		`{"model":"seedance-2.5","prompt":"move","duration":4,"draft":"false"}`,
 		`{"model":"seedance-2.5","prompt":"move","duration":4,"content":[{"type":"draft_task","draft_task":{}}]}`,
 		`{"model":"seedance-2.5","prompt":"move","duration":4,"omni_reference_task_type":"edit"}`,
-		`{"model":"seedance-2.5","prompt":"move","duration":-1,"ratio":"16:9","omni_reference_task_type":"edit","content":[{"type":"video_url","video_url":{"url":"https://cdn.example/a.mp4"}}]}`,
 		`{"model":"seedance-2.5","prompt":"move","duration":4,"seed":1.5}`,
 		`{"model":"seedance-2.5","prompt":"move","duration":-1,"ratio":"adaptive","omni_reference_task_type":"extend","content":[{"type":"video_url","video_url":{"url":"https://cdn.example/a.mp4"}}]}`,
 	} {
@@ -144,6 +144,16 @@ func TestNewtokenOfficialVideoModesAndRouting(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(raw), &req.Raw))
 		_, err := normalizeVideoCreateRequest(&req)
 		require.Error(t, err, raw)
+	}
+	// seedance-2.5 edit 传固定画幅或整数秒时在参数层放行给 maitoken，但 newtoken_official 闸门必须继续拒绝。
+	for _, raw := range []string{
+		`{"model":"seedance-2.5","prompt":"move","duration":-1,"ratio":"16:9","omni_reference_task_type":"edit","content":[{"type":"video_url","video_url":{"url":"https://cdn.example/a.mp4"}}]}`,
+		`{"model":"seedance-2.5","prompt":"move","duration":6,"ratio":"adaptive","omni_reference_task_type":"edit","content":[{"type":"video_url","video_url":{"url":"https://cdn.example/a.mp4"}}]}`,
+	} {
+		editReq := officialRequest(t, raw)
+		require.False(t, a.CompatibleRequest(editReq), "newtoken_official 必须拒绝: %s", raw)
+		require.False(t, isVideoAccountCompatibleForRequest(&Account{Extra: map[string]any{"video_provider": videoProviderNewtokenOfficial}}, editReq), raw)
+		require.True(t, isVideoAccountCompatibleForRequest(&Account{Extra: map[string]any{"video_provider": videoProviderMaitoken}}, editReq), "maitoken 应接受: %s", raw)
 	}
 	r := officialRequest(t, `{"model":"seedance-2.5","prompt":"move","duration":8,"content":[{"type":"image_url","role":"first_frame","image_url":{"url":"https://cdn.example/first.jpg"}},{"type":"image_url","role":"last_frame","image_url":{"url":"https://cdn.example/last.jpg"}}]}`)
 	require.True(t, a.CompatibleRequest(r))
@@ -154,6 +164,7 @@ func TestNewtokenOfficialVideoModesAndRouting(t *testing.T) {
 	asset := officialRequest(t, `{"model":"seedance-2.0","prompt":"move","duration":4,"content":[{"type":"image_url","role":"reference_image","image_url":{"url":"asset://ast-image"}}]}`)
 	require.True(t, isVideoAccountCompatibleForRequest(&Account{Extra: map[string]any{"video_provider": videoProviderNewtokenOfficial}}, asset))
 	require.False(t, isVideoAccountCompatibleForRequest(&Account{Extra: map[string]any{"video_provider": videoProviderNewtoken}}, asset))
+	require.False(t, isVideoAccountCompatibleForRequest(&Account{Extra: map[string]any{"video_provider": videoProviderMaitoken}}, asset))
 }
 
 func TestNewtokenOfficialHTTPLifecycle(t *testing.T) {

@@ -59,6 +59,12 @@ func TestNormalizeVideoModelResolutionsRejectsUnknownModelOrResolution(t *testin
 		"resolution not supported by that model": {
 			VideoModelResolutionsExtraKey: map[string]any{VideoModelSeedance20Fast: []any{"1080p"}},
 		},
+		"seedance-2.6 rejects 480p": {
+			VideoModelResolutionsExtraKey: map[string]any{VideoModelSeedance26: []any{"480p"}},
+		},
+		"seedance-2.6-flash rejects 4K": {
+			VideoModelResolutionsExtraKey: map[string]any{VideoModelSeedance26Flash: []any{"4K"}},
+		},
 		"not an object": {
 			VideoModelResolutionsExtraKey: []any{"720p"},
 		},
@@ -215,9 +221,16 @@ func TestVideoProviderServableResolutionMatrix(t *testing.T) {
 			VideoModelSeedance25: {VideoResolution480P, VideoResolution720P},
 			VideoModelHappyWan:   {VideoResolution480P, VideoResolution720P, VideoResolution1080P},
 		},
-		// maitoken（api.mai-token.com）：接入阿里 HappyWan（480p/720p/1080p）。
+		// maitoken（api.mai-token.com）：接入 Seedance 2.0/2.5/2.6 全系（7 款）与阿里 HappyWan。
 		videoProviderMaitoken: {
-			VideoModelHappyWan: {VideoResolution480P, VideoResolution720P, VideoResolution1080P},
+			VideoModelSeedance20:      {VideoResolution480P, VideoResolution720P, VideoResolution1080P, VideoResolution4K},
+			VideoModelSeedance20Fast:  {VideoResolution480P, VideoResolution720P},
+			VideoModelSeedance20Mini:  {VideoResolution480P, VideoResolution720P},
+			VideoModelSeedance25:      {VideoResolution480P, VideoResolution720P, VideoResolution1080P, VideoResolution4K},
+			VideoModelSeedance25Flash: {VideoResolution480P, VideoResolution720P},
+			VideoModelSeedance26:      {VideoResolution720P, VideoResolution1080P, VideoResolution4K},
+			VideoModelSeedance26Flash: {VideoResolution720P, VideoResolution1080P},
+			VideoModelHappyWan:        {VideoResolution480P, VideoResolution720P, VideoResolution1080P},
 		},
 	}
 

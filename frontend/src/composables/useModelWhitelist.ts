@@ -227,6 +227,8 @@ const videoModels = [
   'seedance-2.0-mini',
   'seedance-2.5',
   'seedance-2.5-flash',
+  'seedance-2.6',
+  'seedance-2.6-flash',
   'grok-imagine-video-1.5',
   'minimax-h3',
   'minimax-h3-max',

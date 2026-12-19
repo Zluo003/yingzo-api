@@ -28,6 +28,8 @@ export const VIDEO_MODEL_RESOLUTIONS: VideoModelResolutionSpec[] = [
   { model: 'seedance-2.0-mini', resolutions: ['480p', '720p'] },
   { model: 'seedance-2.5', resolutions: ['480p', '720p', '1080p', '4K'] },
   { model: 'seedance-2.5-flash', resolutions: ['480p', '720p'] },
+  { model: 'seedance-2.6', resolutions: ['720p', '1080p', '4K'] },
+  { model: 'seedance-2.6-flash', resolutions: ['720p', '1080p'] },
   { model: 'grok-imagine-video-1.5', resolutions: ['480p', '720p', '1080p'] },
   { model: 'minimax-h3', resolutions: ['768p', '2K'] },
   { model: 'minimax-h3-max', resolutions: ['480p', '768p', '1080p'] },
@@ -53,6 +55,18 @@ export const NEWTOKEN_OFFICIAL_MODEL_IDS: Record<string, string> = {
   'happywan': 'happywan'
 }
 
+/** Default IDs from MaiToken's /v1/videos protocol; accounts can override them. */
+export const MAITOKEN_MODEL_IDS: Record<string, string> = {
+  'seedance-2.0': 'sdj-2.0',
+  'seedance-2.0-fast': 'sdj-2.0-fast',
+  'seedance-2.0-mini': 'sdj-2.0-mini',
+  'seedance-2.5': 'sdj-2.5',
+  'seedance-2.5-flash': 'sdj-2.5-flash',
+  'seedance-2.6': 'sdj-2.6',
+  'seedance-2.6-flash': 'sdj-2.6-flash',
+  'happywan': 'happywan'
+}
+
 /** 视频上游平台名，与后端 supportedVideoProviders 对齐。 */
 export type VideoProviderName = 'aigod' | 'newtoken' | 'newtoken_official' | 'mikuapi' | 'jingyu' | 'xingguang' | 'maitoken' | 'apimart' | 'vipprompt' | 'vidu' | 'secureskill'
 
@@ -73,13 +87,23 @@ export const VIDEO_PROVIDER_SUPPORTED_MODELS: Record<
   vidu: ['vidu-q4-preview'],
   secureskill: ['magi-2'],
   vipprompt: ['seedance-2.0', 'seedance-2.5', 'kling-v4'],
-  mikuapi: VIDEO_MODEL_CODES.filter(model => !model.startsWith('minimax-h3') && model !== 'seedance-2.0-mini' && model !== 'vidu-q4-preview' && model !== 'magi-2' && model !== 'happywan'),
+  mikuapi: VIDEO_MODEL_CODES.filter(model => !model.startsWith('minimax-h3') && model !== 'seedance-2.0-mini' && model !== 'seedance-2.6' && model !== 'seedance-2.6-flash' && model !== 'vidu-q4-preview' && model !== 'magi-2' && model !== 'happywan'),
   jingyu: ['seedance-2.0', 'seedance-2.5'],
   // xingguang 接 seedance-2.0 / 2.5（480p/720p）与 happywan（480p/720p/1080p）；
   // 档位与时长/画幅的渠道硬约束由适配器闸门兜底。
   xingguang: ['seedance-2.0', 'seedance-2.5', 'happywan'],
-  // maitoken（api.mai-token.com）接入阿里 HappyWan（480p/720p/1080p，4–45s）。
-  maitoken: ['happywan']
+  // maitoken（api.mai-token.com）接入 Seedance 2.0 / 2.5 / 2.6 全系与阿里 HappyWan；
+  // 各模型的分辨率、时长、画幅与能力边界由适配器渠道闸门兜底。
+  maitoken: [
+    'seedance-2.0',
+    'seedance-2.0-fast',
+    'seedance-2.0-mini',
+    'seedance-2.5',
+    'seedance-2.5-flash',
+    'seedance-2.6',
+    'seedance-2.6-flash',
+    'happywan'
+  ]
 }
 
 /** 报告哪些上游平台能服务给定的全部模型；未选模型时返回全部平台。 */
@@ -103,7 +127,7 @@ export function videoModelResolutions(model: string, provider?: VideoProviderNam
     VIDEO_MODEL_RESOLUTIONS.find((entry) => entry.model === model)?.resolutions ??
     []
   )
-  return model === 'seedance-2.5' && provider && provider !== 'newtoken_official'
+  return model === 'seedance-2.5' && provider && provider !== 'newtoken_official' && provider !== 'maitoken'
     ? resolutions.filter(value => value !== '4K') : resolutions
 }
 
